@@ -14,7 +14,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-BASE = os.environ.get("MC_BASE_URL", "http://127.0.0.1:8081").rstrip("/")
+BASE = (os.environ.get("MC_BASE_URL")
+        or "http://127.0.0.1:%s" % os.environ.get("MC_SERVER_PORT", "8081")).rstrip("/")
 APP_KEY = "deploy-e2e-" + uuid.uuid4().hex[:6]
 INSTANCE = "mc-e2e-mock-sms"
 # 用独立场景而不是复用 AUTH_SMS_CODE：模板没有物理删除接口（版本化保留），
@@ -217,7 +218,8 @@ def main():
     check("解绑场景全部渠道", ok(r), str(r.get("message")))
     st, r = http("DELETE", "/admin/v1/channel-instances/%s" % INSTANCE, None, token)
     check("删除渠道实例", ok(r), str(r.get("message")))
-    http("DELETE", "/admin/v1/apps/%s" % APP_KEY, None, token)
+    st, r = http("DELETE", "/admin/v1/apps/%s" % APP_KEY, None, token)
+    check("软删接入方", ok(r), str(r.get("message")))
     # 模板下线后场景才允许删除（平台不允许删掉仍被启用的模板所属场景）
     # confirm 是 @RequestBody 的字段，不是 query 参数——放 query 上会被忽略并抛「需二次确认」
     st, r = http("GET", "/admin/v1/templates?sceneCode=%s&page=1&size=50" % SCENE, None, token)
@@ -229,7 +231,7 @@ def main():
                  {"confirm": True, "changeSummary": "部署端到端验收后下线"}, token)
     st, r = http("DELETE", "/admin/v1/scenes/%s" % SCENE, None, token)
     check("清理临时场景", ok(r), str(r.get("message")))
-    print("  已清理：接入方 %s、渠道实例 %s、场景 %s" % (APP_KEY, INSTANCE, SCENE))
+    print("  已清理：接入方 %s（软删，deleted=1）、渠道实例 %s、场景 %s" % (APP_KEY, INSTANCE, SCENE))
     print("  注：模板无物理删除接口（版本化保留），该场景下的模板已置为 OFFLINE")
 
     print("\n合计 %d 项：通过 %d，失败 %d" % (len(PASS) + len(FAIL), len(PASS), len(FAIL)))

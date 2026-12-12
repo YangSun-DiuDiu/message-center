@@ -11,7 +11,11 @@ APP_DIR="/opt/${APP_NAME}"
 CONF_DIR="/etc/${APP_NAME}"
 ENV_FILE="${CONF_DIR}/${APP_NAME}.env"
 PID_FILE="${APP_DIR}/${APP_NAME}.pid"
-HEALTH_URL="http://127.0.0.1:8080/actuator/health"
+# 端口不写死：同一台机器上常有多套 Java 服务抢 8080/8081，
+# 取值优先级 env 文件 MC_SERVER_PORT > 进程环境 MC_SERVER_PORT > 8080
+_ENV_PORT=$(sed -n 's/^MC_SERVER_PORT=//p' "$ENV_FILE" 2>/dev/null | tail -1)
+PORT="${MC_SERVER_PORT:-${_ENV_PORT:-8080}}"
+HEALTH_URL="http://127.0.0.1:${PORT}/actuator/health"
 
 log()  { printf '\033[32m[%s]\033[0m %s\n' "$(date +%H:%M:%S)" "$*"; }
 warn() { printf '\033[33m[WARN]\033[0m %s\n' "$*"; }

@@ -71,7 +71,9 @@ mybatis-plus:
     db-config:
       id-type: auto
       table-underline: true
-      # 逻辑删除未启用：t_app.deleted 仅作历史留痕，删除走物理删除（appKey 不复用由 uk_app_key 保证）
+      # 只有 App 实体带 @TableLogic，因此「删除接入方」实际是软删（deleted=1），行仍保留在 t_app；
+      # 其余表一律物理删除。appKey 一经使用不再复用，由 uk_app_key 唯一索引保证。
+      # 注意：软删后再次 DELETE 同一 appKey 会返回 404003「接入方不存在」，这是预期行为。
       logic-delete-value: 1
       logic-not-delete-value: 0
   mapper-locations: classpath*:/mapper/**/*.xml

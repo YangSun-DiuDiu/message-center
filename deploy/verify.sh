@@ -26,7 +26,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${SCRIPT_DIR}/preflight.sh"
 
 ENV_FILE="${MC_ENV_FILE:-/etc/message-center/message-center.env}"
-BASE_URL="http://127.0.0.1:8080"
+# 端口不写死：同机常有多套 Java 服务占用 8080/8081
+_ENV_PORT=$(sed -n 's/^MC_SERVER_PORT=//p' "$ENV_FILE" 2>/dev/null | tail -1)
+BASE_URL="http://127.0.0.1:${MC_SERVER_PORT:-${_ENV_PORT:-8080}}"
 SKIP_LOGIN=0
 RUN_E2E=0
 

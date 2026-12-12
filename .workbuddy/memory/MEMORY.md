@@ -20,37 +20,52 @@ MyBatis-Plus + MySQL 8 + Redis。业务系统通过 accessKey/accessSecret 签�
 注意：`C:\Users\Administrator\.git` 存在一个家目录级 Git 仓库（被误 init），在该目录下执行
 `git add -A` 会把整个用户主目录纳入版本控制。**任何 git 操作都要在 `E:\gitee\message-center` 内显式执行。**
 
-## 生产部署（2026-12-12 完成）
+## 生产部署（2026-12-12 16:24 完成 · 内网主机）
 
 | 项目 | 值 |
 |---|---|
-| 主机 | 115.159.194.149（腾讯云，VM-0-10-ubuntu，Ubuntu 24.04.4 LTS） |
-| 规格 | 2 vCPU（AMD EPYC 7K83）/ 1.9 GiB 内存 / 50 GB 磁盘 / 2 GiB swap |
+| 主机 | **`192.168.1.55`**（主机名 `unicom`，内网；SSH 22 / MySQL 3306 / Redis 6379 可达） |
+| 规格 | 8 vCPU / 15.9 GiB 内存（部署后可用 12.6 GiB）/ 28 GB 磁盘（剩 7.6 G，71% 已用） |
+| 操作系统 | **Ubuntu 20.04.6 LTS (Focal)**，内核 5.4.0-216 —— ⚠️ 低于设计要求的 22.04+ |
 | **业务部署目录** | **`/opt/message-center`** |
 | 配置目录 | `/etc/message-center/message-center.env`（root:messagecenter，640） |
 | 日志目录 | `/opt/message-center/logs/message-center.log`（另有 journalctl -u message-center） |
 | 程序入口 | `/opt/message-center/message-center.jar`（systemd 单元 `message-center.service`） |
 | 运维脚本 | `/opt/message-center/deploy/{preflight,db-init,verify,ctl}.sh` |
 | 联调脚本 | `/opt/message-center/scripts/{channel_drill,deploy_e2e}.py` |
-| **监听端口** | **8081**（8080 被另一套系统 `/opt/nams-server` 占用，不可抢占） |
+| **监听端口** | **8091**（8080=nams-server、8081=nams-gateway、8082/8090 均被占用） |
 | 运行用户 | `messagecenter`（系统用户，nologin） |
-| 数据库 | 本机 MySQL 8.0.46，库 `message_center`，应用账号 `mc_app@127.0.0.1` |
-| Redis | 本机 7.0.15，db 0，无密码（沿用现状），键前缀 `mc:` |
-| JDK | OpenJDK 21.0.12（jar 为 17 target，运行在 21 上） |
-| 公网暴露 | 仅 80/443 由 nginx 监听；8080/8081 从公网不可达（安全组未放行） |
+| 数据库 | 本机 MySQL 8.0.42，库 `message_center`，应用账号 `mc_app@127.0.0.1`（24 位随机口令） |
+| Redis | 本机 **5.0.7**，db 0，无密码，`maxmemory=0` + `noeviction`，键前缀 `mc:` |
+| JDK | OpenJDK 21.0.7（jar 为 17 target） |
+| nginx | 已跑在 80，`sites-enabled` 只有 `apihub.conf`；**未为 message-center 增加反代** |
 
-### JVM 参数（本机专用，已用 systemd drop-in 覆盖随包的 -Xmx2g）
+> 上一台生产机 `115.159.194.149`（腾讯云 Ubuntu 24.04，端口 8081）已停用，
+> 其部署过程与修复记录保留在 `docs/10-部署记录.md` §1~§5，本节起以 192.168.1.55 为准。
+
+### JVM 参数（drop-in 覆盖随包的 -Xms2g）
 
 `/etc/systemd/system/message-center.service.d/jvm.conf`
 
 ```
--Xms192m -Xmx320m -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=48m
--XX:MaxDirectMemorySize=32m -XX:+UseSerialGC -Xss512k
--Duser.timezone=Asia/Shanghai -Dfile.encoding=UTF-8
+-Xms512m -Xmx1g -XX:MaxMetaspaceSize=256m -XX:ReservedCodeCacheSize=64m
+-XX:MaxDirectMemorySize=64m -XX:+UseG1GC -XX:MaxGCPauseMillis=200
 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/opt/message-center/logs
 ```
 
-实测 RSS 约 330 MB，VmSwap 0。整机可用内存只剩约 540 MB，**这是本环境最大的容量约束**。
+实测 RSS 约 620 MB。本机内存充裕，但同机还跑着 nams-server、nams-gateway、wvp、apihub
+等多套 Java，留出余量比压榨堆更有价值。
+
+### 端口怎么配（改端口只看这里）
+
+端口**不再写死在脚本里**，取值链为：env 文件 `MC_SERVER_PORT` → 进程环境 → 8080。
+
+```bash
+MC_SERVER_PORT=8091   # 供 ctl.sh / verify.sh / deploy_e2e.py 拼健康检查地址
+SERVER_PORT=8091      # Spring Boot 真正读取的键，两者必须一致
+```
+
+改端口只动 `/etc/message-center/message-center.env` 这两行，然后 `systemctl restart message-center`。
 
 ### 常用命令
 
@@ -58,8 +73,9 @@ MyBatis-Plus + MySQL 8 + Redis。业务系统通过 accessKey/accessSecret 签�
 systemctl status message-center / restart message-center
 journalctl -u message-center -f
 /opt/message-center/deploy/ctl.sh {start|stop|restart|status|health|logs|preflight|verify}
-/opt/message-center/deploy/verify.sh --base-url http://127.0.0.1:8081
-mysql -uroot message_center            # OS root 走 auth_socket 免密
+/opt/message-center/deploy/verify.sh          # 自动按 env 里的端口探测
+mysql -uroot message_center                   # OS root 走 auth_socket，仅 unix socket 有效
+mysql -uroot -h localhost ...                 # db-init.sh 必须带 -h localhost 才走 socket
 ```
 
 ### 口令存放
@@ -70,17 +86,22 @@ mysql -uroot message_center            # OS root 走 auth_socket 免密
 
 ## 这台机器的既有环境（改动前必须先看）
 
-- 已有另一套业务：`/opt/nams-server` 下的 `netsight-server.jar` 独占 **8080**，机器上还有 nginx（80/443）、
-  Prometheus（9090）、Grafana（3000）、Alertmanager（9093）、snmp_exporter、categraf、云镜 agent。
-  内存已用 1.2 G，**不要在这台机器上再加 JVM 应用或调大 `-Xmx`**。
-- MySQL 里已有 `netsight` / `netsight-test` / `apihub` / `modelapi` / `warm-flow` 四个库，
-  `sadmin` 账号只有 `GRANT CREATE ON *.*` 与这几个库的权限，**没有 GRANT OPTION**，
-  建账号授权限必须用 `mysql -uroot`（OS root → auth_socket）。
-- `/etc/apt/sources.list` 里残留了一整套 **focal(20.04)** 源（含 aliyun 与 docker 源），而系统是
-  noble(24.04)，`apt-get update` 必报 GPG 错误。**未修改**，安装时用一次性 apt shim 绕过。
-  这是需要单独处理的隐患：在 noble 上启用 focal 源，一旦 apt 真装包可能引入旧发行版依赖。
-- Redis `maxmemory=0` + `noeviction`，且 `bind 0.0.0.0` 无密码。未改动（会影响既有系统）。
-- `ulimit -n` 软限 1024，systemd 单元已设 `LimitNOFILE=65535`，故必须走 systemd 启动。
+- **同一台机器上还有多套业务**：`/opt` 下有 `nams-server`、`nams-gateway`、`nams-ui`、
+  `apihub-server`、`apihub-ui`、`wvp-GB28181-pro`、`categraf`。其中
+  `netsight-server.jar` 占 **8080**、`nams-gateway` 占 **8081**，8082/8090 同样被占。
+  **改端口前先 `ss -lntp` 确认，别抢别人的。**
+- MySQL 里已有 `netsight` / `apihub` / `modelapi` / `n9e` / `n9e_v6` / `wvp` / `wvp2` /
+  `ry-vue*` 等多个库（还有一个库名带全角分号的脏数据 `wvp；`）。**只动 `message_center`，别碰其它库。**
+- `sadmin@%` 是 `caching_sha2_password`，**带 `WITH GRANT OPTION`**（与旧机不同，旧机无授权权）。
+  但 `root@%` 是 `auth_socket`，因此 `mysql -uroot` 只在 **unix socket** 下免密；
+  `-h 127.0.0.1` 走 TCP 会认证失败 —— `db-init.sh` 必须传 `-h localhost`。
+- `/etc/apt/sources.list` 是 focal(20.04) 阿里云源，与系统版本匹配；但其中
+  `deb [arch=amd64] https://download.docker.com/linux/ubuntu focal stable` 已被 Docker 官方下线，
+  导致 `apt-get update` 必报 `does not have a Release file`。**已注释该行**，
+  备份在 `/etc/apt/sources.list.bak-20261212`。恢复方式：把该行开头的 `#` 去掉。
+- Redis `bind 0.0.0.0` + 无密码 + `maxmemory=0`，且同机其它系统也在用同一个实例。
+  **未改动**（改密码或 bind 会打断既有系统）。`noeviction` 对去重键是安全的。
+- `ulimit -n` 软限偏小，systemd 单元已设 `LimitNOFILE=65535`，**必须走 systemd 启动**，别手工 `java -jar`。
 
 ## 契约与实现中容易踩的点（已固化在代码注释里）
 
