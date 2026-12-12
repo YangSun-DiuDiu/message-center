@@ -6,6 +6,20 @@
 MyBatis-Plus + MySQL 8 + Redis。业务系统通过 accessKey/accessSecret 签名调用，平台负责受理、
 渲染、渠道路由、发送、重试、死信、回调与审计。
 
+## 代码仓库与工作目录（2026-12-12 起以此为准）
+
+| 项目 | 值 |
+|---|---|
+| **权威工作目录** | **`E:\gitee\message-center`** —— 唯一正式副本，含完整提交历史 |
+| Git 仓库 | 独立仓库，分支 `main`，212 个已跟踪文件，HEAD `aeb204a` |
+| 远端 | `https://github.com/YangSun-DiuDiu/message-center.git`（**从未 push/fetch，本地无 origin/main**） |
+| 项目上下文 | 本文件与 `.workbuddy/memory/YYYY-MM-DD.md`，均已纳入版本库 |
+| 凭据本地副本 | `.workbuddy/memory/deploy-secrets.local.md`（已 gitignore，**严禁入库**） |
+| 已废弃副本 | `C:\Users\Administrator\WorkBuddy\cupc-zs19sad0w0000\message-center 2`（瘦副本，无 `.git`，内容为 E 盘子集） |
+
+注意：`C:\Users\Administrator\.git` 存在一个家目录级 Git 仓库（被误 init），在该目录下执行
+`git add -A` 会把整个用户主目录纳入版本控制。**任何 git 操作都要在 `E:\gitee\message-center` 内显式执行。**
+
 ## 生产部署（2026-12-12 完成）
 
 | 项目 | 值 |
