@@ -25,6 +25,7 @@ public class MessageCenterProperties {
     private Callback callback = new Callback();
     private Security security = new Security();
     private Debug debug = new Debug();
+    private Admin admin = new Admin();
 
     @Data
     public static class Snowflake {
@@ -86,5 +87,19 @@ public class MessageCenterProperties {
     public static class Debug {
         /** 暴露 /api/v1/debug/sign-check，生产必须 false */
         private boolean signCheckEnabled = false;
+    }
+
+    @Data
+    public static class Admin {
+        /** JWT 签名密钥；留空时从 masterKey 派生 */
+        private String jwtSecret;
+        private int tokenTtlHours = 8;
+        private int loginFailLimit = 5;
+        private int loginLockMinutes = 15;
+        /**
+         * 首次启动且 t_admin_user 为空时创建的初始管理员密码。
+         * 生产建议用环境变量 MC_ADMIN_PASSWORD 注入，首次登录后立即改密。
+         */
+        private String bootstrapPassword = "Admin@12345";
     }
 }
