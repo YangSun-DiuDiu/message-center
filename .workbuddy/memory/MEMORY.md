@@ -183,3 +183,11 @@ scp -o PreferredAuthentications=password -o PubkeyAuthentication=no 本地文件
 - 对外 API 拦截器 `AccessGuardInterceptor` 只做 requestId + IP 白名单 + 上下文填充；
   Spring 在 `preHandle` 返回 false 时不回调 `afterCompletion`，MDC 必须在方法内 finally 清理。
 - 代码评审结论与待办在 `docs/11-代码评审.md`（6 项 MAJOR，已修 3 项：XFF / MDC / 回调抢占）。
+
+- **管理端 `instanceCode` 必须全小写**（`^[a-z0-9][a-z0-9_-]{2,63}$`），`ALIYUN_SMS_PROD` 报 400002；
+  **`docs/03` 的示例写的是大写，以实现为准**。
+- **接口响应里的 `code` 是字符串 `"0"`**，脚本判等用 `=="0"`，用 `== 0` 恒为假。
+- **建模板要求 `sceneCode` 真实存在**（404003），没场景的第三方模板录不进平台；
+  绑渠道前置是「该场景在该渠道下已有 ACTIVE 模板」，顺序不能颠倒。
+- 阿里云渠道 `config`：`accessKeySecret` 落库加密、读取返回 `******`；`accessKeyId` 明文返回（设计如此）。
+  发送时签名优先取模板 `signName`，回退实例 `config.signName`，两处皆空则报错。
