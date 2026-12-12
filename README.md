@@ -14,10 +14,12 @@
 | ✅ 设计基线 | [docs/04-监控与安全.md](docs/04-监控与安全.md) | Prometheus 指标、告警规则、密钥体系、脱敏、安全清单 |
 | ✅ 设计基线 | [docs/05-落地计划.md](docs/05-落地计划.md) | Phase 1 范围、里程碑、15 项踩坑清单、22 项异常测试清单 |
 | ✅ 源代码 | 9 个 Maven 模块 | 见下方"工程结构" |
-| ✅ 测试报告 | [docs/06-测试报告.md](docs/06-测试报告.md) | 50 项用例实测结果 + 6 个缺陷的根因与修复 |
+| ✅ 测试报告 | [docs/06-测试报告.md](docs/06-测试报告.md) | 50 项用例实测结果 + 7 个缺陷的根因与修复 |
 | ✅ 部署方案 | [docs/07-部署方案.md](docs/07-部署方案.md) + [deploy/](deploy/) | Ubuntu 22.04 部署手册、一键安装与启停脚本、systemd 单元、Nginx 示例 |
 | ✅ 接口文档 | [docs/08-接口调用文档.md](docs/08-接口调用文档.md) | 照着能跑通的调用手册（签名示例、业务 API、回调契约、管理 API 清单） |
+| ✅ 联调手册 | [docs/09-渠道联调手册.md](docs/09-渠道联调手册.md) | 阿里云/微信错误码 → 归类 → 是否重试 → 处置全表，真实渠道联调 7 步与上线清单 |
 | ✅ 测试脚本 | [scripts/smoke_test.py](scripts/smoke_test.py) | 50 项自动化验收，纯标准库，可直接在生产复制品上回归 |
+| ✅ 联调工具 | [scripts/channel_drill.py](scripts/channel_drill.py) | 打一条真实短信/微信并跟踪到终态，用于真实渠道联调与上线验收 |
 
 ### 工程结构
 
@@ -36,7 +38,9 @@ message-center/
 ├── mc-admin/                  管理 Controller + JWT + 审计
 ├── mc-bootstrap/              启动类、application-{dev,test,prod}.yml、db/*.sql
 ├── deploy/                   install.sh / ctl.sh / systemd / nginx / init-db.sql
-└── scripts/smoke_test.py     验收测试
+└── scripts/
+    ├── smoke_test.py         50 项验收回归（跑在 MOCK 上）
+    └── channel_drill.py      真实渠道联调探针（发一条、盯到底）
 ```
 
 ---
