@@ -304,7 +304,7 @@ CREATE TABLE IF NOT EXISTS t_callback_task (
   app_key       VARCHAR(64)     NOT NULL,
   callback_url  VARCHAR(512)    NOT NULL,
   payload_json  TEXT            NOT NULL            COMMENT '回调报文，签名前原文',
-  status        TINYINT         NOT NULL DEFAULT 0  COMMENT '0待发 1成功 2失败待重试 3放弃',
+  status        TINYINT         NOT NULL DEFAULT 0  COMMENT '0待发 1成功 2失败待重试 3放弃 4投递中',
   retry_count   INT             NOT NULL DEFAULT 0,
   next_retry_at DATETIME(3)     DEFAULT NULL,
   http_status   INT             DEFAULT NULL,

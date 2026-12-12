@@ -49,10 +49,9 @@ public class PreviewService {
         Scene scene = sceneService.getScene(command.getSceneCode())
                 .orElseThrow(() -> new BizException(ErrorCode.RESOURCE_NOT_FOUND,
                         "场景不存在: " + command.getSceneCode()));
-
-        if (!sceneService.isAuthorized(command.getAppKey(), command.getSceneCode())) {
-            throw new BizException(ErrorCode.SCENE_NOT_AUTHORIZED,
-                    "场景 [" + command.getSceneCode() + "] 未授权给接入方 [" + command.getAppKey() + "]");
+        if (!scene.isEnabled()) {
+            throw new BizException(ErrorCode.SCENE_DISABLED,
+                    "场景 [" + command.getSceneCode() + "] 已停用，请联系平台管理员");
         }
 
         ChannelBinding binding = sceneRouter.resolvePrimary(

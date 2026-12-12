@@ -3,22 +3,24 @@
 """
 企业消息中心 - 真实渠道联调工具
 
-用途：用真实接入凭证（accessKey/accessSecret）向线上或预发环境发一条消息，
-      并跟踪它从受理到终态的完整过程，用于渠道联调与上线验收。
+用途：向线上或预发环境发一条真实消息，并跟踪它从受理到终态的完整过程，
+      用于渠道联调与上线验收。
       与 smoke_test.py 的区别：smoke_test.py 是可重复的全量回归（跑在 MOCK 上），
       本工具是"打一发真实短信/微信，然后盯住它"的联调探针。
+
+平台已移除 AccessKey/AccessSecret 签名鉴权（单租户），不再需要 --app-key/--app-secret。
 
 纯标准库实现，Ubuntu 22.04 自带 python3 即可运行。
 
 用法示例：
 
   # 1) 先预渲染，不落库不发送，确认变量映射对得上第三方模板
-  python3 scripts/channel_drill.py --app-key ak_xxx --app-secret sk_xxx \\
-      --scene AUTH_SMS_CODE --receiver 13800001234 --var code=123456 --preview
+  python3 scripts/channel_drill.py --scene AUTH_SMS_CODE --receiver 13800001234 \\
+      --var code=123456 --preview
 
   # 2) 真实发送并跟踪到最后状态（默认跟踪 120s）
-  python3 scripts/channel_drill.py --app-key ak_xxx --app-secret sk_xxx \\
-      --scene AUTH_SMS_CODE --receiver 13800001234 --var code=123456 --watch
+  python3 scripts/channel_drill.py --scene AUTH_SMS_CODE --receiver 13800001234 \\
+      --var code=123456 --watch
 
   # 3) 只发不等（异步受理）
   python3 scripts/channel_drill.py ... --no-watch
@@ -30,9 +32,6 @@
 """
 
 import argparse
-import base64
-import hashlib
-import hmac
 import json
 import random
 import string
@@ -51,8 +50,9 @@ def parse_args():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--base-url", default="http://127.0.0.1:8080", help="服务地址")
-    p.add_argument("--app-key", help="接入方 appKey")
-    p.add_argument("--app-secret", help="接入方 appSecret")
+    # 保留参数只为兼容旧命令行，平台已不再校验凭证
+    p.add_argument("--app-key", help=argparse.SUPPRESS)
+    p.add_argument("--app-secret", help=argparse.SUPPRESS)
     p.add_argument("--scene", default="AUTH_SMS_CODE", help="sceneCode，默认 AUTH_SMS_CODE")
     p.add_argument("--receiver", help="接收人：手机号 / openid / 邮箱 / 用户ID")
     p.add_argument("--receive-type", default=None,
@@ -73,33 +73,17 @@ def parse_args():
     return p.parse_args()
 
 
-def sign(secret, method, path, query, body_bytes, timestamp, nonce):
-    """签名串：METHOD\nPATH\nCANONICAL_QUERY\nSHA256(body)\ntimestamp\nnonce"""
-    body_hash = hashlib.sha256(body_bytes or b"").hexdigest()
-    string_to_sign = "\n".join([method.upper(), path, query or "", body_hash, timestamp, nonce])
-    digest = hmac.new(secret.encode("utf-8"), string_to_sign.encode("utf-8"), hashlib.sha256).digest()
-    return base64.b64encode(digest).decode()
-
-
-def call(base_url, secret, method, path, body=None, params=None, app_key=None, timeout=30):
-    query = ""
+def call(base_url, method, path, body=None, params=None, timeout=30):
+    """调用对外 API。单租户、无凭证：不需要任何签名头。"""
+    url = base_url.rstrip("/") + path
     if params:
         pairs = sorted((urllib.parse.quote(str(k), safe=""), urllib.parse.quote(str(v), safe=""))
                        for k, v in params)
-        query = "&".join("%s=%s" % (k, v) for k, v in pairs)
+        url += "?" + "&".join("%s=%s" % (k, v) for k, v in pairs)
 
-    url = base_url.rstrip("/") + path + (("?" + query) if query else "")
-    body_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else b""
-    timestamp = str(int(time.time() * 1000))          # 毫秒，容差 300s
-    nonce = "drill" + "".join(random.choices(string.ascii_lowercase + string.digits, k=20))
-    signature = sign(secret, method, path, query, body_bytes, timestamp, nonce)
-
-    req = urllib.request.Request(url, data=body_bytes if body is not None else None, method=method)
+    body_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=body_bytes, method=method)
     req.add_header("Content-Type", "application/json; charset=utf-8")
-    req.add_header("X-MC-Access-Key", app_key)
-    req.add_header("X-MC-Timestamp", timestamp)
-    req.add_header("X-MC-Nonce", nonce)
-    req.add_header("X-MC-Signature", signature)
 
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -147,39 +131,36 @@ def data_of(resp):
     return resp.get("data") if isinstance(resp, dict) and isinstance(resp.get("data"), dict) else resp
 
 
-def preview(args, secret):
+def preview(args):
     """预渲染同样走 SendMessageRequest 契约，因此必填字段一个都不能少"""
     receive_type = args.receive_type or guess_receive_type(args.receiver)
     body = {
-        "appKey": args.app_key,
         "sceneCode": args.scene,
         "bizId": "preview-%s" % int(time.time() * 1000),
         "receiveType": receive_type,
         "receiveValue": args.receiver,
         "variables": collect_vars(args.var),
     }
-    status, resp = call(args.base_url, secret, "POST", "/api/v1/messages/preview", body=body,
-                        app_key=args.app_key)
+    status, resp = call(args.base_url, "POST", "/api/v1/messages/preview", body=body)
     print("\n[preview] HTTP %s（不落库、不发送、不消耗配额）" % status)
     print(json.dumps(resp, ensure_ascii=False, indent=2))
     return 0 if status == 200 and is_ok(resp) else 1
 
 
-def inspect(args, secret):
+def inspect(args):
     path = "/api/v1/messages/%s" % args.message_id
-    status, resp = call(args.base_url, secret, "GET", path, app_key=args.app_key)
+    status, resp = call(args.base_url, "GET", path)
     print("\n[inspect] HTTP %s" % status)
     print(json.dumps(resp, ensure_ascii=False, indent=2))
     return 0 if status == 200 and is_ok(resp) else 1
 
 
-def send_once(args, secret):
+def send_once(args):
     receive_type = args.receive_type or guess_receive_type(args.receiver)
     biz_id = args.biz_id or ("drill-%s-%s" % (
         time.strftime("%Y%m%d%H%M%S"), "".join(random.choices(string.digits, k=6))))
 
     body = {
-        "appKey": args.app_key,
         "sceneCode": args.scene,
         "bizId": biz_id,
         "receiveType": receive_type,
@@ -202,8 +183,7 @@ def send_once(args, secret):
     if args.callback_url:
         print("  callbackUrl : %s" % args.callback_url)
 
-    status, resp = call(args.base_url, secret, "POST", "/api/v1/messages", body=body,
-                        app_key=args.app_key)
+    status, resp = call(args.base_url, "POST", "/api/v1/messages", body=body)
     print("\n[response] HTTP %s" % status)
     print(json.dumps(resp, ensure_ascii=False, indent=2))
 
@@ -217,13 +197,12 @@ def send_once(args, secret):
     return 0, message_id
 
 
-def watch(args, secret, message_id):
+def watch(args, message_id):
     print("\n=== 跟踪发送结果（最多 %ss）===" % args.timeout)
     deadline = time.time() + args.timeout
     last = None
     while time.time() < deadline:
-        status, resp = call(args.base_url, secret, "GET", "/api/v1/messages/%s" % message_id,
-                            app_key=args.app_key)
+        status, resp = call(args.base_url, "GET", "/api/v1/messages/%s" % message_id)
         data = data_of(resp)
         if not isinstance(data, dict):
             print("  查询异常: HTTP %s %s" % (status, resp))
@@ -262,26 +241,20 @@ def main():
         if not args.message_id:
             print("--inspect 需要同时提供 --message-id", file=sys.stderr)
             return 2
-        if not (args.app_key and args.app_secret):
-            print("需要 --app-key / --app-secret", file=sys.stderr)
-            return 2
-        return inspect(args, args.app_secret)
+        return inspect(args)
 
-    if not (args.app_key and args.app_secret):
-        print("需要 --app-key / --app-secret（接入方凭证）", file=sys.stderr)
-        return 2
     if not args.receiver:
         print("需要 --receiver（preview 也必须提供，因为契约校验要求 receiveType/receiveValue）",
               file=sys.stderr)
         return 2
 
     if args.preview:
-        return preview(args, args.app_secret)
+        return preview(args)
 
-    code, message_id = send_once(args, args.app_secret)
+    code, message_id = send_once(args)
     if code != 0 or not args.watch:
         return code
-    return watch(args, args.app_secret, message_id)
+    return watch(args, message_id)
 
 
 if __name__ == "__main__":

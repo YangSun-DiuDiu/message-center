@@ -11,12 +11,13 @@
     ADMIN_USER=admin ADMIN_PASSWORD=xxx python3 scripts/smoke_test.py
 
 覆盖范围：
-    A. 管理端准备链路（登录 → 接入方 → 渠道实例 → 模板 → 渠道绑定 → 场景授权）
-    B. 对外 API 鉴权与校验（签名、时间戳、重放、越权、黑名单、变量、限流）
+    A. 管理端准备链路（登录 → 接入方档案 → 渠道实例 → 模板 → 渠道绑定 → 场景授权档案）
+    B. 对外 API 校验（场景/变量/接收人/黑名单/预览；已无签名鉴权）
     C. 发送状态机（成功 / 幂等 / 异步 / 重试 / 死信 / 人工重投）
     D. 管理端治理能力（模板校验发布、凭证加密、全局 MOCK 二次确认、概览、指标）
 
-退出码：0 = 全部通过；1 = 存在失败用例
+说明：平台已移除 AccessKey/AccessSecret 签名鉴权并改为单租户部署，
+因此不再校验时间戳、nonce、签名与 accessKey，也不再存在「越权查他人消息」。
 """
 
 import base64
@@ -43,11 +44,12 @@ SUFFIX = "".join(random.choices(string.digits, k=6))
 APP_KEY = "smoke-app-" + SUFFIX
 SCENE_OK = "AUTH_SMS_CODE"                 # 内置场景：短信验证码
 SCENE_RETRY = "SMOKE_RETRY_" + SUFFIX       # 本次运行独有：验证重试与死信
-SCENE_NOAUTH = "TICKET_CREATED"            # 内置场景：本次不授权给测试接入方
 SMS_MOCK = "sms-mock-" + SUFFIX
 SMS_FAIL = "sms-fail-" + SUFFIX
 RECEIVER = "13800001234"
 BLACK_RECEIVER = "13900009999"
+# 回调签名密钥：与服务器 mc.callback.signing-secret 一致才验证 E3；未配置则跳过
+CALLBACK_SECRET = os.getenv("MC_CALLBACK_SIGNING_SECRET", "")
 
 results = []
 token = None
@@ -105,46 +107,9 @@ def http_text(path, timeout=15):
     except Exception as e:
         return "ERROR: %s" % e
 
-def gen_timestamp():
-    """签名头使用毫秒时间戳（与接口文档一致）"""
-    return str(int(time.time() * 1000))
-
-def canonical_query(params):
-    if not params:
-        return ""
-    pairs = sorted((urllib.parse.quote(str(k), safe=""), urllib.parse.quote(str(v), safe=""))
-                   for k, v in params)
-    return "&".join("%s=%s" % (k, v) for k, v in pairs)
-
-
-def build_query(params):
-    return canonical_query(params)
-
-
-def sign(secret, method, path, query, body_bytes, timestamp, nonce):
-    body_hash = hashlib.sha256(body_bytes or b"").hexdigest()
-    string_to_sign = "\n".join([method.upper(), path, query or "", body_hash, timestamp, nonce])
-    digest = hmac.new(secret.encode("utf-8"), string_to_sign.encode("utf-8"), hashlib.sha256).digest()
-    return base64.b64encode(digest).decode()
-
-
-def biz_call(method, path, body=None, params=None, app_key=None, secret=None,
-             timestamp=None, nonce=None, extra_headers=None, timeout=30):
-    app_key = app_key or APP_KEY
-    secret = secret if secret is not None else app_secret
-    nonce = nonce or ("n" + SUFFIX + str(random.randint(10 ** 9, 10 ** 10)))
-    timestamp = timestamp or gen_timestamp()
-    query = build_query(params)
-    body_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else b""
-    signature = sign(secret, method, path, query, body_bytes, timestamp, nonce)
-    headers = {
-        "X-MC-Access-Key": app_key,
-        "X-MC-Timestamp": timestamp,
-        "X-MC-Nonce": nonce,
-        "X-MC-Signature": signature,
-    }
-    headers.update(extra_headers or {})
-    return http(method, path, body=body, headers=headers, params=params, timeout=timeout)
+def biz_call(method, path, body=None, params=None, timeout=30):
+    """调用对外 API。单租户、无凭证：不需要任何签名头。"""
+    return http(method, path, body=body, params=params, timeout=timeout)
 
 
 def admin_call(method, path, body=None, params=None):
@@ -230,7 +195,7 @@ def setup():
     })
     if code_of(resp) == "0":
         app_secret = resp["data"]["appSecret"]
-    case("A2", "创建接入方并一次性下发密钥", "code=0 且有 appSecret",
+    case("A2", "创建接入方档案（已不参与鉴权）", "code=0 且有 appSecret",
          "%s/%s" % (code_of(resp), "有密钥" if app_secret else "无密钥"),
          code_of(resp) == "0" and bool(app_secret), resp.get("message", ""))
 
@@ -351,7 +316,7 @@ def setup():
     # 场景授权
     status, resp = admin_call("POST", "/admin/v1/apps/%s/scenes" % APP_KEY,
                               body={"sceneCodes": [SCENE_OK, SCENE_RETRY]})
-    case("A11", "场景授权给接入方", "code=0", code_of(resp),
+    case("A11", "场景授权档案写入（已不参与鉴权）", "code=0", code_of(resp),
          code_of(resp) == "0", resp.get("message", ""))
 
 
@@ -360,7 +325,6 @@ def setup():
 # ---------------------------------------------------------------------------
 def send_body(**overrides):
     body = {
-        "appKey": APP_KEY,
         "sceneCode": SCENE_OK,
         "bizId": "biz-" + SUFFIX + "-" + str(random.randint(100000, 999999)),
         "receiveType": "MOBILE",
@@ -379,7 +343,7 @@ def auth_cases():
     status, resp = biz_call("POST", "/api/v1/messages", body=body)
     data = resp.get("data") or {}
     sent_message_id = data.get("messageId")
-    case("B1", "签名正确的正常发送", "code=0 且 messageId 非空",
+    case("B1", "正常发送（无凭证）", "code=0 且 messageId 非空",
          "%s/%s" % (code_of(resp), "有ID" if sent_message_id else "无ID"),
          status == 200 and code_of(resp) == "0" and bool(sent_message_id),
          resp.get("message", ""))
@@ -392,41 +356,11 @@ def auth_cases():
          "%s/%s" % (code_of(resp), message_text),
          code_of(resp) == "0" and "duplicated" in message_text, "")
 
-    # B3 签名错误
-    status, resp = biz_call("POST", "/api/v1/messages", body=send_body(), secret="wrong-secret")
-    case("B3", "错误签名被拒绝", "401001", code_of(resp),
-         status == 401 and code_of(resp) == "401001", resp.get("message", ""))
-
-    # B4 时间戳过期（-10 分钟，超出 300s 容差）
-    status, resp = biz_call("POST", "/api/v1/messages", body=send_body(),
-                            timestamp=str(int(time.time() * 1000) - 600_000))
-    case("B4", "过期时间戳被拒绝", "401003", code_of(resp),
-         status == 401 and code_of(resp) == "401003", resp.get("message", ""))
-
-    # B5 nonce 重放：先正常请求一次，再用同一 nonce 重发
-    nonce = "replay-" + SUFFIX
-    biz_call("POST", "/api/v1/messages", body=send_body(), nonce=nonce)
-    status, resp = biz_call("POST", "/api/v1/messages", body=send_body(), nonce=nonce)
-    case("B5", "nonce 重放被拒绝", "401004", code_of(resp),
-         code_of(resp) == "401004", resp.get("message", ""))
-
-    # B6 accessKey 不存在
-    status, resp = biz_call("POST", "/api/v1/messages", body=send_body(),
-                            app_key="not-exist-app", secret="whatever")
-    case("B6", "不存在的 accessKey 被拒绝", "401002", code_of(resp),
-         code_of(resp) == "401002", resp.get("message", ""))
-
-    # B7 请求体 appKey 与签名头不一致
+    # B3 场景不存在
     status, resp = biz_call("POST", "/api/v1/messages",
-                            body=send_body(appKey="other-app"))
-    case("B7", "body appKey 与签名头不一致被拒绝", "401002", code_of(resp),
-         code_of(resp) == "401002", resp.get("message", ""))
-
-    # B8 场景未授权
-    status, resp = biz_call("POST", "/api/v1/messages",
-                            body=send_body(sceneCode=SCENE_NOAUTH))
-    case("B8", "未授权场景被拒绝", "403001", code_of(resp),
-         code_of(resp) == "403001", resp.get("message", ""))
+                            body=send_body(sceneCode="NO_SUCH_SCENE_%s" % SUFFIX))
+    case("B3", "场景不存在被拒绝", "404003", code_of(resp),
+         code_of(resp) == "404003", resp.get("message", ""))
 
     # B9 必填变量缺失
     status, resp = biz_call("POST", "/api/v1/messages",
@@ -470,18 +404,6 @@ def auth_cases():
          rendered[:40] if rendered else "空",
          code_of(resp) == "0" and "835291" in rendered, resp.get("message", ""))
 
-    # B14 越权查询：另一个接入方查他人消息
-    status, resp = admin_call("POST", "/admin/v1/apps", body={
-        "appKey": "smoke-app2-" + SUFFIX, "appName": "验收测试旁路接入方"})
-    other_secret = (resp.get("data") or {}).get("appSecret")
-    if other_secret:
-        status, resp = biz_call("GET", "/api/v1/messages/%s" % sent_message_id,
-                                app_key="smoke-app2-" + SUFFIX, secret=other_secret)
-        case("B14", "越权查询他人消息被拒绝", "404002", code_of(resp),
-             code_of(resp) == "404002", resp.get("message", ""))
-    else:
-        case("B14", "越权查询他人消息被拒绝", "404002", "跳过", False)
-
 
 # ---------------------------------------------------------------------------
 # C. 发送状态机
@@ -502,8 +424,8 @@ def state_machine_cases():
         case("C1", "查询消息详情与尝试明细", "-", "跳过", False)
 
     # C2 异步模式立即受理
-    status, resp = biz_call("POST", "/api/v1/messages", body=send_body(),
-                            extra_headers={"X-MC-Send-Mode": "ASYNC"})
+    status, resp = http("POST", "/api/v1/messages", body=send_body(),
+                        headers={"X-MC-Send-Mode": "ASYNC"})
     async_id = (resp.get("data") or {}).get("messageId")
     case("C2", "异步模式受理", "code=0", code_of(resp),
          code_of(resp) == "0" and bool(async_id), resp.get("message", ""))
@@ -517,7 +439,6 @@ def state_machine_cases():
 
     # C4/C5 重试 → 死信（场景阶梯 1s，最多 1 次）
     status, resp = biz_call("POST", "/api/v1/messages", body={
-        "appKey": APP_KEY,
         "sceneCode": SCENE_RETRY,
         "bizId": "biz-retry-" + SUFFIX,
         "receiveType": "MOBILE",
@@ -561,7 +482,6 @@ def state_machine_cases():
 
     # C8 取消：对 FAILED_RETRYABLE 生效
     status, resp = biz_call("POST", "/api/v1/messages", body={
-        "appKey": APP_KEY,
         "sceneCode": SCENE_RETRY,
         "bizId": "biz-cancel-" + SUFFIX,
         "receiveType": "MOBILE",
@@ -604,19 +524,24 @@ def callback_cases():
         if arrived:
             item = CallbackSink.received[0]
             body = item["body"]
-            expected = base64.b64encode(hmac.new(
-                app_secret.encode("utf-8"),
-                (item["timestamp"] + "\n" + hashlib.sha256(body).hexdigest()).encode("utf-8"),
-                hashlib.sha256).digest()).decode()
-            case("E3", "回调签名可被接入方独立验签", "签名一致",
-                 "一致" if expected == item["signature"] else "不一致",
-                 expected == item["signature"])
+            if CALLBACK_SECRET:
+                expected = base64.b64encode(hmac.new(
+                    CALLBACK_SECRET.encode("utf-8"),
+                    (item["timestamp"] + "\n" + hashlib.sha256(body).hexdigest()).encode("utf-8"),
+                    hashlib.sha256).digest()).decode()
+                case("E3", "回调签名可被独立验签", "签名一致",
+                     "一致" if expected == item["signature"] else "不一致",
+                     expected == item["signature"])
+            else:
+                # 未配置 mc.callback.signing-secret 时平台不带签名头，无法验真
+                case("E3", "回调签名可被独立验签", "-", "跳过（未配置签名密钥）", True,
+                     "设置 MC_CALLBACK_SIGNING_SECRET 后可验证")
             payload = json.loads(body.decode("utf-8"))
             case("E4", "回调报文含状态与消息ID", "含 messageId/status",
                  ",".join(sorted(payload.keys())[:6]),
                  payload.get("messageId") == message_id and "status" in payload)
         else:
-            case("E3", "回调签名可被接入方独立验签", "-", "跳过", False)
+            case("E3", "回调签名可被独立验签", "-", "跳过", False)
             case("E4", "回调报文含状态与消息ID", "-", "跳过", False)
 
         if message_id:
@@ -729,17 +654,18 @@ def admin_cases():
          "%d 个" % len(metric_names), has_metric,
          ",".join(metric_names[:6]))
 
-    # D12 限流：APP QPS=1，连发两次
+    # D12 限流：APP 维度规则（scope_value = 租户名，默认 default），连发两次
+    # 平台已无接入方身份，限流维度的 scopeValue 统一为 mc.security.tenant-name
     status, resp = admin_call("POST", "/admin/v1/rate-limits", body={
-        "scopeType": "APP", "scopeValue": APP_KEY, "limitType": "QPS",
-        "threshold": 1, "burst": 1, "remark": "验收测试限流",
+        "scopeType": "APP", "scopeValue": os.getenv("MC_TENANT_NAME", "default"),
+        "limitType": "QPS", "threshold": 1, "burst": 1, "remark": "验收测试限流",
     })
     rule_id = (resp.get("data") or {}).get("id")
     http("GET", "/actuator/health")  # 让时间片尽量紧凑
     _, r1 = biz_call("POST", "/api/v1/messages", body=send_body())
     _, r2 = biz_call("POST", "/api/v1/messages", body=send_body())
     codes = [code_of(r1), code_of(r2)]
-    case("D12", "接入方 QPS 限流生效", "至少一次 429001", ",".join(codes),
+    case("D12", "全局 QPS 限流生效", "至少一次 429001", ",".join(codes),
          "429001" in codes, r2.get("message", ""))
     if rule_id:
         admin_call("DELETE", "/admin/v1/rate-limits/%s" % rule_id)
@@ -750,7 +676,7 @@ def main():
     print("=" * 78)
     print(" 企业消息中心 Phase 1 验收测试")
     print(" 目标: %s" % BASE_URL)
-    print(" 接入方: %s" % APP_KEY)
+    print(" 租户: %s" % os.getenv("MC_TENANT_NAME", "default"))
     print("=" * 78)
 
     try:
@@ -786,7 +712,7 @@ def main():
     with open(report_path, "w", encoding="utf-8") as f:
         json.dump({
             "baseUrl": BASE_URL,
-            "appKey": APP_KEY,
+            "tenant": os.getenv("MC_TENANT_NAME", "default"),
             "sceneRetry": SCENE_RETRY,
             "startedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
             "total": total,

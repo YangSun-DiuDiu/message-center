@@ -22,8 +22,8 @@ import java.util.List;
 /**
  * 消息查询与人工干预。
  *
- * <p>越权防护的关键：对外查询的 SQL 必须带 {@code AND app_key = ?}，
- * 而不是"先查出再判断"——后者存在越权时间窗，且会在日志里泄露他人数据。
+ * <p>平台已改为单租户并移除接入方鉴权：对外查询不再按 {@code app_key} 隔离，
+ * 但仍只暴露「按 messageId 精确查 / 按条件分页查」两种形式，不提供无条件全表扫描入口。
  */
 @Service
 public class MessageQueryService {
@@ -46,15 +46,13 @@ public class MessageQueryService {
     }
 
     /**
-     * 业务方查询：强制限定 appKey，查不到他人消息。
+     * 对外按 messageId 查询。单租户部署，不再校验 appKey 归属。
      */
-    public Message getOwned(String appKey, String messageId) {
+    public Message getOwned(String messageId) {
         Message message = messageMapper.selectOne(new LambdaQueryWrapper<Message>()
                 .eq(Message::getMessageId, messageId)
-                .eq(Message::getAppKey, appKey)
                 .last("LIMIT 1"));
         if (message == null) {
-            // 与「不存在」返回一致，避免通过错误码探测他人 messageId
             throw new BizException(ErrorCode.MESSAGE_NOT_FOUND, "消息不存在: " + messageId);
         }
         return message;
@@ -73,9 +71,6 @@ public class MessageQueryService {
     public PageResult<Message> query(MessageQuery query) {
         validateTimeRange(query);
         LambdaQueryWrapper<Message> wrapper = new LambdaQueryWrapper<>();
-        if (query.getAppKey() != null && !query.getAppKey().isBlank()) {
-            wrapper.eq(Message::getAppKey, query.getAppKey());
-        }
         if (query.getSceneCode() != null && !query.getSceneCode().isBlank()) {
             wrapper.eq(Message::getSceneCode, query.getSceneCode());
         }
@@ -142,8 +137,8 @@ public class MessageQueryService {
         workerPool.submit(message.getId());
     }
 
-    public void cancel(String appKey, String messageId, String reason) {
-        Message message = appKey == null ? get(messageId) : getOwned(appKey, messageId);
+    public void cancel(String messageId, String reason) {
+        Message message = get(messageId);
         MessageStatus status = MessageStatus.of(message.getStatus());
         if (status != MessageStatus.ACCEPTED && status != MessageStatus.FAILED_RETRYABLE) {
             throw new BizException(ErrorCode.PARAM_INVALID,
@@ -157,8 +152,7 @@ public class MessageQueryService {
                 .set(Message::getFinishedAt, LocalDateTime.now())
                 .set(Message::getUpdatedAt, LocalDateTime.now()));
 
-        recordOp(messageId, "CANCEL", before, MessageStatus.CANCELLED.name(),
-                appKey == null ? "system" : appKey, reason, null);
+        recordOp(messageId, "CANCEL", before, MessageStatus.CANCELLED.name(), "api", reason, null);
     }
 
     public void markSuccess(String messageId, String operator, String reason) {

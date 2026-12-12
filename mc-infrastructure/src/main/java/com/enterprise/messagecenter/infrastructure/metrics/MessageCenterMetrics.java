@@ -60,8 +60,8 @@ public class MessageCenterMetrics {
                 .increment();
     }
 
-    public void recordSignatureFail(String appKey, String errorCode) {
-        registry.counter("mc.signature.fail", "app_key", nz(appKey), "error_code", nz(errorCode)).increment();
+    public void recordAccessReject(String reason) {
+        registry.counter("mc.access.reject", "reason", nz(reason)).increment();
     }
 
     public void recordIdempotentHit(String appKey, String sceneCode) {

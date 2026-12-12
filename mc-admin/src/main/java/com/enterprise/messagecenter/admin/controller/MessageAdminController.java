@@ -70,7 +70,6 @@ public class MessageAdminController {
      */
     @GetMapping
     public ApiResult<PageResult<Map<String, Object>>> list(
-            @RequestParam(required = false) String appKey,
             @RequestParam(required = false) String sceneCode,
             @RequestParam(required = false) String tenantId,
             @RequestParam(required = false) String bizId,
@@ -83,7 +82,6 @@ public class MessageAdminController {
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long size) {
         MessageQuery query = new MessageQuery();
-        query.setAppKey(appKey);
         query.setSceneCode(sceneCode);
         query.setTenantId(tenantId);
         query.setBizId(bizId);
@@ -179,7 +177,7 @@ public class MessageAdminController {
     @RequireRole(AdminRole.OPERATOR)
     public ApiResult<Map<String, Object>> cancel(@PathVariable String messageId,
                                                  @RequestBody ReasonRequest request) {
-        queryService.cancel(null, messageId, request.getReason());
+        queryService.cancel(messageId, request.getReason());
         auditService.record("MESSAGE", "CANCEL", messageId, request.getReason());
         return ApiResult.ok(resultOf(messageId, "cancelled"));
     }
@@ -219,13 +217,11 @@ public class MessageAdminController {
     public ApiResult<PageResult<Map<String, Object>>> deadLetters(
             @RequestParam(required = false) String sceneCode,
             @RequestParam(required = false) String channelType,
-            @RequestParam(required = false) String appKey,
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long size) {
         MessageQuery query = new MessageQuery();
         query.setSceneCode(sceneCode);
         query.setChannelType(channelType);
-        query.setAppKey(appKey);
         query.setStatusList(List.of(MessageStatus.DEAD_LETTER.name()));
         query.setStartTime(LocalDateTime.now().minusDays(7));
         query.setEndTime(LocalDateTime.now());

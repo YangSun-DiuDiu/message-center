@@ -20,8 +20,6 @@ spring:
       mode: never
 
 mc:
-  debug:
-    sign-check-enabled: false
   security:
     # 测试环境若需要回调到内网联调服务，用环境变量显式打开
     callback-allow-private-ip: ${MC_CALLBACK_ALLOW_PRIVATE_IP:false}

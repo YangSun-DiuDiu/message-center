@@ -2,8 +2,6 @@ package com.enterprise.messagecenter.core.dispatch;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.enterprise.messagecenter.auth.AppCredential;
-import com.enterprise.messagecenter.auth.CredentialCache;
 import com.enterprise.messagecenter.common.HashUtils;
 import com.enterprise.messagecenter.common.JsonUtils;
 import com.enterprise.messagecenter.core.guard.CallbackUrlValidator;
@@ -15,6 +13,7 @@ import com.enterprise.messagecenter.domain.mapper.MessageMapper;
 import com.enterprise.messagecenter.domain.mapper.MessageAttemptMapper;
 import com.enterprise.messagecenter.infrastructure.config.CallbackHttpConfig;
 import com.enterprise.messagecenter.infrastructure.config.MessageCenterProperties;
+import com.enterprise.messagecenter.infrastructure.config.ThreadPoolConfig;
 import com.enterprise.messagecenter.infrastructure.metrics.MessageCenterMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,6 +23,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
@@ -36,16 +36,22 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * 回执回调。
  *
- * <p>只在终态（SUCCESS / FAILED / DEAD_LETTER）触发。回调必须带 HMAC 签名，
- * 让业务方能验证报文确实来自平台，防止伪造回执触发业务动作。
+ * <p>只在终态（SUCCESS / FAILED / DEAD_LETTER）触发。回调带 HMAC-SHA256 签名，
+ * 让业务方能验证报文确实来自平台，防止伪造回执触发业务动作。单租户模式下签名密钥
+ * 取全局配置 {@code mc.callback.signing-secret}（不再有按接入方的 secret）。
  *
  * <p>回调幂等由业务方按 messageId 去重；平台侧重试是同一任务的状态变化，
  * 不会产生多条记录（uk_message 唯一）。
+ *
+ * <p><b>投递必须抢占</b>：扫描到的任务先用 {@code tryClaim} 原子置为「投递中」再发，
+ * 否则两个实例同时扫描到同一条就会各发一次。历史实现是"查出来就发"，且整个投递
+ * 过程跑在 30s 固定 TTL 的调度锁里——一旦某条回调的 readTimeout 把锁拖过期，
+ * 第二个实例就会开始重复投递。现在投递移出锁、靠状态位互斥。
  */
 @Service
 public class CallbackService {
@@ -53,31 +59,42 @@ public class CallbackService {
     private static final Logger log = LoggerFactory.getLogger(CallbackService.class);
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX");
 
+    /** 待发（首次入队） */
+    private static final int STATUS_PENDING = 0;
+    /** 投递成功 */
+    private static final int STATUS_SUCCESS = 1;
+    /** 失败待重试 */
+    private static final int STATUS_RETRY = 2;
+    /** 放弃 */
+    private static final int STATUS_ABANDON = 3;
+    /** 投递中（抢占后的中间态） */
+    private static final int STATUS_DELIVERING = 4;
+
     private final CallbackTaskMapper callbackTaskMapper;
     private final MessageMapper messageMapper;
     private final MessageAttemptMapper attemptMapper;
-    private final CredentialCache credentialCache;
     private final CallbackUrlValidator urlValidator;
     private final MessageCenterMetrics metrics;
     private final MessageCenterProperties properties;
     private final RestTemplate restTemplate;
+    private final ThreadPoolTaskExecutor callbackExecutor;
 
     public CallbackService(CallbackTaskMapper callbackTaskMapper,
                            MessageMapper messageMapper,
                            MessageAttemptMapper attemptMapper,
-                           CredentialCache credentialCache,
                            CallbackUrlValidator urlValidator,
                            MessageCenterMetrics metrics,
                            MessageCenterProperties properties,
-                           @Qualifier(CallbackHttpConfig.CALLBACK_REST_TEMPLATE) RestTemplate restTemplate) {
+                           @Qualifier(CallbackHttpConfig.CALLBACK_REST_TEMPLATE) RestTemplate restTemplate,
+                           @Qualifier(ThreadPoolConfig.CALLBACK_EXECUTOR) ThreadPoolTaskExecutor callbackExecutor) {
         this.callbackTaskMapper = callbackTaskMapper;
         this.messageMapper = messageMapper;
         this.attemptMapper = attemptMapper;
-        this.credentialCache = credentialCache;
         this.urlValidator = urlValidator;
         this.metrics = metrics;
         this.properties = properties;
         this.restTemplate = restTemplate;
+        this.callbackExecutor = callbackExecutor;
     }
 
     /**
@@ -93,7 +110,7 @@ public class CallbackService {
             task.setAppKey(message.getAppKey());
             task.setCallbackUrl(message.getCallbackUrl());
             task.setPayloadJson(buildPayload(message));
-            task.setStatus(0);
+            task.setStatus(STATUS_PENDING);
             task.setRetryCount(0);
             callbackTaskMapper.insert(task);
         } catch (DuplicateKeyException e) {
@@ -102,13 +119,45 @@ public class CallbackService {
     }
 
     /**
-     * 扫描待投递任务。由 RetryScheduler 触发。
+     * 扫描并投递待发任务。由 RetryScheduler 触发（锁外调用）。
+     *
+     * <p>两步走：先原子抢占（status → 4），抢到的才提交线程池。
+     * 抢占失败说明别的实例正在处理，直接跳过——这是多实例下不重复投递的关键。
      */
     public void processPending() {
         int batch = properties.getCallback().getBatchSize();
-        List<CallbackTask> tasks = callbackTaskMapper.selectPending(batch);
+        int stuckSec = properties.getCallback().getStuckTimeoutSec();
+        List<CallbackTask> tasks = callbackTaskMapper.selectPending(batch, stuckSec);
         for (CallbackTask task : tasks) {
+            if (callbackTaskMapper.tryClaim(task.getId(), stuckSec) != 1) {
+                log.debug("callback task claimed by another instance, taskId={}", task.getId());
+                continue;
+            }
+            try {
+                callbackExecutor.execute(() -> safeDeliver(task));
+            } catch (RejectedExecutionException e) {
+                // 线程池满：归还抢占，下一轮扫描重新捞取，不能让它卡在「投递中」
+                callbackTaskMapper.releaseClaim(task.getId());
+                log.warn("callback executor is full, task released for next round, taskId={}, messageId={}",
+                        task.getId(), task.getMessageId());
+            }
+        }
+    }
+
+    /**
+     * 投递入口的兜底：任何未预期异常都不能让任务停在「投递中」等 120s 回收。
+     */
+    private void safeDeliver(CallbackTask task) {
+        try {
             deliver(task);
+        } catch (Exception e) {
+            log.error("callback delivery threw unexpectedly, taskId={}, messageId={}",
+                    task.getId(), task.getMessageId(), e);
+            try {
+                callbackTaskMapper.releaseClaim(task.getId());
+            } catch (Exception releaseError) {
+                log.error("release callback claim failed, taskId={}", task.getId(), releaseError);
+            }
         }
     }
 
@@ -118,19 +167,16 @@ public class CallbackService {
         try {
             urlValidator.assertSafe(task.getCallbackUrl());
 
-            Optional<AppCredential> credentialOpt = credentialCache.get(task.getAppKey());
-            if (credentialOpt.isEmpty()) {
-                finish(task, 3, null, "appKey 已不存在，放弃回调");
-                return;
-            }
-            String secret = credentialOpt.get().getAppSecret();
-            String timestamp = String.valueOf(System.currentTimeMillis());
-            String signature = sign(secret, timestamp, task.getPayloadJson());
-
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("X-MC-Timestamp", timestamp);
-            headers.set("X-MC-Signature", signature);
+            // 单租户：签名密钥取全局配置，不再按 appKey 查凭证。
+            // 未配置则不带签名头——业务方无法验真，生产必须配。
+            String secret = properties.getCallback().getSigningSecret();
+            if (secret != null && !secret.isBlank()) {
+                String timestamp = String.valueOf(System.currentTimeMillis());
+                headers.set("X-MC-Timestamp", timestamp);
+                headers.set("X-MC-Signature", sign(secret, timestamp, task.getPayloadJson()));
+            }
 
             ResponseEntity<String> response = restTemplate.postForEntity(
                     task.getCallbackUrl(),
@@ -139,14 +185,14 @@ public class CallbackService {
             httpStatus = response.getStatusCode().value();
 
             if (response.getStatusCode().is2xxSuccessful()) {
-                finish(task, 1, httpStatus, null);
+                finish(task, STATUS_SUCCESS, httpStatus, null);
                 metrics.recordCallback(true);
                 return;
             }
             error = "HTTP " + httpStatus;
         } catch (com.enterprise.messagecenter.common.BizException e) {
             // 地址本身不合规（内网地址、协议错误）——重试也不会变好，直接放弃
-            finish(task, 3, null, truncate(e.getMessage(), 480));
+            finish(task, STATUS_ABANDON, null, truncate(e.getMessage(), 480));
             log.error("callback url rejected permanently, messageId={}, url={}, reason={}",
                     task.getMessageId(), task.getCallbackUrl(), e.getMessage());
             metrics.recordCallback(false);
@@ -161,35 +207,50 @@ public class CallbackService {
         int nextRetry = (task.getRetryCount() == null ? 0 : task.getRetryCount()) + 1;
         List<Integer> ladder = properties.getCallback().getRetryLadder();
         if (nextRetry > ladder.size()) {
-            finish(task, 3, httpStatus, truncate(error, 480));
+            finish(task, STATUS_ABANDON, httpStatus, truncate(error, 480));
             log.error("callback abandoned after {} retries, messageId={}",
                     ladder.size(), task.getMessageId());
             return;
         }
         int delay = ladder.get(nextRetry - 1);
-        callbackTaskMapper.update(null, new LambdaUpdateWrapper<CallbackTask>()
+        int rows = callbackTaskMapper.update(null, new LambdaUpdateWrapper<CallbackTask>()
                 .eq(CallbackTask::getId, task.getId())
-                .set(CallbackTask::getStatus, 2)
+                // 只有仍由本次抢占持有的任务才能改回"待重试"：
+                // 抢占有 stuckTimeoutSec 回收，超时后可能已被别的实例接管并投递成功
+                .eq(CallbackTask::getStatus, STATUS_DELIVERING)
+                .set(CallbackTask::getStatus, STATUS_RETRY)
                 .set(CallbackTask::getRetryCount, nextRetry)
                 .set(CallbackTask::getNextRetryAt, LocalDateTime.now().plusSeconds(delay))
                 .set(CallbackTask::getHttpStatus, httpStatus)
                 .set(CallbackTask::getLastError, truncate(error, 480))
                 .set(CallbackTask::getUpdatedAt, LocalDateTime.now()));
+        if (rows == 0) {
+            log.warn("callback claim lost before retry writeback, taskId={}, messageId={}",
+                    task.getId(), task.getMessageId());
+        }
     }
 
     private void finish(CallbackTask task, int status, Integer httpStatus, String error) {
-        callbackTaskMapper.update(null, new LambdaUpdateWrapper<CallbackTask>()
+        int rows = callbackTaskMapper.update(null, new LambdaUpdateWrapper<CallbackTask>()
                 .eq(CallbackTask::getId, task.getId())
+                .eq(CallbackTask::getStatus, STATUS_DELIVERING)
                 .set(CallbackTask::getStatus, status)
                 .set(CallbackTask::getHttpStatus, httpStatus)
                 .set(CallbackTask::getLastError, truncate(error, 480))
                 .set(CallbackTask::getUpdatedAt, LocalDateTime.now()));
+        if (rows == 0) {
+            // 抢占已失效（被卡死回收后由别的实例接管）：不回写主表，避免覆盖对方的结论
+            log.warn("callback claim lost, skip status writeback, taskId={}, messageId={}",
+                    task.getId(), task.getMessageId());
+            return;
+        }
 
         // 同步回写主表的 callback_status：否则消息会永久停在"待发(1)"，
-        // 运维看板上的"回调积压"就永远是假的。1=成功 2=失败待重试 3=放弃
+        // 运维看板上的"回调积压"就永远是假的。
+        // 映射关系见 schema.sql：0 无需 / 1 待发 / 2 成功 / 3 放弃
         int messageCallbackStatus = switch (status) {
-            case 1 -> 2;
-            case 3 -> 3;
+            case STATUS_SUCCESS -> 2;
+            case STATUS_ABANDON -> 3;
             default -> 1;
         };
         messageMapper.update(null, new LambdaUpdateWrapper<Message>()

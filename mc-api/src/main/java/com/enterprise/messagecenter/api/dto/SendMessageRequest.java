@@ -12,9 +12,6 @@ import java.util.Map;
  */
 public class SendMessageRequest {
 
-    @NotBlank(message = "appKey 不能为空")
-    private String appKey;
-
     @NotBlank(message = "sceneCode 不能为空")
     @Pattern(regexp = "^[A-Z][A-Z0-9_]{2,63}$",
             message = "sceneCode 需匹配 ^[A-Z][A-Z0-9_]{2,63}$")
@@ -40,14 +37,6 @@ public class SendMessageRequest {
 
     @Size(max = 512, message = "callbackUrl 长度不能超过 512")
     private String callbackUrl;
-
-    public String getAppKey() {
-        return appKey;
-    }
-
-    public void setAppKey(String appKey) {
-        this.appKey = appKey;
-    }
 
     public String getSceneCode() {
         return sceneCode;

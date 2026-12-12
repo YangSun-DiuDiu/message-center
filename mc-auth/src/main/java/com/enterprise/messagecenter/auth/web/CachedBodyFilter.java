@@ -11,8 +11,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 
 /**
- * 缓存 /api/** 的请求体，供签名校验使用。
- * <p>放在过滤器链最前端，确保 DispatcherServlet 拿到的已是可重复读取的包装对象。
+ * 限制 /api/** 的 JSON 请求体大小，并把已读内容包装成可重复读取的 request。
+ *
+ * <p>历史用途是给签名校验提供完整报文；签名鉴权已移除，但 1MB 上限仍然必要——
+ * 否则一个超大 body 就能把工作线程的内存打满。因此保留本过滤器，只做体积控制。
  */
 @Component
 @Order(1)

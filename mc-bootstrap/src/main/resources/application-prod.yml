@@ -44,8 +44,6 @@ springdoc:
     enabled: ${MC_SWAGGER_ENABLED:false}
 
 mc:
-  debug:
-    sign-check-enabled: false
   security:
     callback-allow-private-ip: false
 

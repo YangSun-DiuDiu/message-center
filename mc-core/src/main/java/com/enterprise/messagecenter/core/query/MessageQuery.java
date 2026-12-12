@@ -8,7 +8,6 @@ import java.util.List;
  */
 public class MessageQuery {
 
-    private String appKey;
     private String sceneCode;
     private String tenantId;
     private String bizId;
@@ -19,14 +18,6 @@ public class MessageQuery {
     private LocalDateTime endTime;
     private long page = 1;
     private long size = 20;
-
-    public String getAppKey() {
-        return appKey;
-    }
-
-    public void setAppKey(String appKey) {
-        this.appKey = appKey;
-    }
 
     public String getSceneCode() {
         return sceneCode;

@@ -18,11 +18,14 @@ import java.time.Duration;
 import java.util.List;
 
 /**
- * 三级限流：接入方 → 场景 → 渠道实例。
+ * 三级限流：全局 → 场景 → 渠道实例。
  *
- * <p>为什么三级都要有：只有接入方限流时，一个系统的告警风暴会耗尽短信通道配额，
+ * <p>为什么三级都要有：只有全局限流时，一个系统的告警风暴会耗尽短信通道配额，
  * 导致验证码发不出去——这是最典型的生产事故形态。场景限流把「验证码」和「告警」
  * 隔离开，渠道限流保护第三方配额。
+ *
+ * <p>平台已改为单租户：原「接入方」维度保留为 scope=APP、scope_value=tenant-name，
+ * 这样 {@code t_rate_limit_rule} 与既有管理端配置无需迁移。
  */
 @Component
 public class RateLimitGuard {
@@ -56,7 +59,7 @@ public class RateLimitGuard {
             if (!allowed) {
                 metrics.recordRateLimitHit("app", appKey);
                 throw new BizException(ErrorCode.APP_RATE_LIMITED,
-                        "接入方 " + appKey + " 超过 QPS 上限 " + defaultQps);
+                        "超过全局 QPS 上限 " + defaultQps);
             }
             return;
         }

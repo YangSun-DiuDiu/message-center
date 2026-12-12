@@ -105,13 +105,32 @@ mysql -uroot -h localhost ...                 # db-init.sh 必须带 -h localhos
 
 ## 契约与实现中容易踩的点（已固化在代码注释里）
 
-- 签名串：`METHOD\nPATH\nCANONICAL_QUERY\nSHA256(body)\ntimestamp\nnonce`，Base64；
-  **时间戳是毫秒**，容差 300s。
+- **鉴权已删除**（2026-12-12）：不再有 accessKey/accessSecret/时间戳/nonce/签名，
+  改**单租户**。请求体不再有 `appKey`，落库的 `t_message.app_key` 恒等于
+  `mc.security.tenant-name`（默认 `default`），只用于溯源统计。
+- 现在唯一的访问控制是 `mc.security.ip-whitelist`（逗号分隔，支持 CIDR，空=不限）。
+  调用方无凭证 ⇒ **生产必须靠网络隔离兜底**，别把端口暴露到不可信网络。
+- 场景授权（`t_app_scene` / `SceneService.isAuthorized`）已删除；`t_app` 退化为运维档案，
+  管理端 CRUD 保留但不再影响鉴权。`forceSend`/`MOCK` 改为全局开关
+  （`mc.security.force-send-enabled` / `mock-enabled`），全局 QPS 为 `qps-limit`。
+- 回调签名改为**全局密钥** `mc.callback.signing-secret`（HMAC-SHA256(secret, ts+"\n"+sha256(body))）；
+  留空则**不下发** `X-MC-Signature` / `X-MC-Timestamp` 两个头。
 - 去重键 `sha256(scene|tenant|biz)`，Redis SETNX 只是前置快筛，权威是 DB 唯一索引 `uk_dedup`；
   所以 Redis 键被驱逐只会多一次 DB 查询，不会重复发送。
 - 去重命中返回 **code=0 + 首次 messageId + duplicated=true**，不是错误码。
-- 错误码：401001 签名不匹配、401002 accessKey 不存在、400003 接收人格式非法。
-- `app_secret` 必须**加密**（HMAC 验签要明文），管理员密码才是哈希。
+- 错误码：`401005` IP 不在白名单、`400003` 接收人格式非法、`404003` 场景不存在；
+  401001/401002/401003/401004/403001 已随鉴权下线（常量保留，勿复用编号）。
+- 渠道凭据 `access_key_secret` 必须**加密**（AES-GCM），管理员密码才是哈希。
 - 脚本里禁止 `cmd | grep -q`：`pipefail` 下 grep 提前退出会让管道变成 141（SIGPIPE），
   已因此误判过 systemd 单元「未安装」。
 - 场景绑渠道的前置条件是「该场景在该渠道下已有 ACTIVE 模板」，否则报 TEMPLATE_NOT_FOUND。
+- **真实客户端 IP 只在「TCP 对端 ∈ `mc.security.trusted-proxies`」时才采信 `X-Forwarded-For`**
+  （从右往左跳过可信代理取首个不可信地址）。该列表默认空 = 只认 `getRemoteAddr()`；
+  `server.forward-headers-strategy=none`，不要改回 native（内网客户端伪造 XFF 会被 Tomcat 采纳）。
+  **给本服务加 nginx/网关反代时必须先填这个列表**，否则 IP 白名单会看到代理 IP 而全拒。
+- `t_callback_task.status`：0 待发 / 1 成功 / 2 失败待重试 / 3 放弃 / **4 投递中**。
+  回调投递靠 `tryClaim`（单语句原子抢占，120s 超时回收）互斥，不再依赖调度锁；
+  `mc.callback.stuck-timeout-sec` 必须明显大于 `read-timeout-ms`。
+- 对外 API 拦截器 `AccessGuardInterceptor` 只做 requestId + IP 白名单 + 上下文填充；
+  Spring 在 `preHandle` 返回 false 时不回调 `afterCompletion`，MDC 必须在方法内 finally 清理。
+- 代码评审结论与待办在 `docs/11-代码评审.md`（6 项 MAJOR，已修 3 项：XFF / MDC / 回调抢占）。

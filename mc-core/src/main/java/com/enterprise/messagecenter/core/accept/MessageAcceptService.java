@@ -1,7 +1,6 @@
 package com.enterprise.messagecenter.core.accept;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.enterprise.messagecenter.auth.AppContext;
 import com.enterprise.messagecenter.common.BizException;
 import com.enterprise.messagecenter.common.ErrorCode;
 import com.enterprise.messagecenter.common.HashUtils;
@@ -73,14 +72,16 @@ public class MessageAcceptService {
 
     public AcceptResult accept(MessageCommand command) {
         long start = System.currentTimeMillis();
+        // 单租户：接入方标识只用于落库溯源与统计，统一取配置，不接受调用方传入
+        command.setAppKey(properties.getSecurity().getTenantName());
+
         AcceptContext context = new AcceptContext();
         context.setCommand(command);
         context.setMessageId(generateMessageId());
         context.setDedupKey(HashUtils.dedupKey(
                 command.getSceneCode(), command.getTenantId(), command.getBizId()));
 
-        AppContext appContext = AppContext.current();
-        context.setForced(resolveForceSend(command, appContext));
+        context.setForced(resolveForceSend(command));
 
         try {
             for (AcceptHandler handler : handlers) {
@@ -104,7 +105,7 @@ public class MessageAcceptService {
             throw e;
         }
 
-        applyMockFlag(context, appContext);
+        applyMockFlag(context);
         resolveRetryPolicy(context);
 
         Message message;
@@ -141,29 +142,31 @@ public class MessageAcceptService {
     }
 
     /**
-     * forceSend 必须由接入方显式授权。未授权时直接拒绝，而不是静默降级为普通发送——
-     * 静默降级会让运维误判"绕过成功"，掩盖真实的拦截原因。
+     * forceSend 是运维应急开关。已无接入方身份可用于「按调用方授权」，
+     * 因此改为全局开关 {@code mc.security.force-send-enabled}：默认关闭，
+     * 未开启时显式拒绝，而不是静默降级为普通发送——静默降级会让运维误判
+     * "绕过成功"，掩盖真实的拦截原因。
      */
-    private boolean resolveForceSend(MessageCommand command, AppContext appContext) {
+    private boolean resolveForceSend(MessageCommand command) {
         if (!command.isForceSend()) {
             return false;
         }
-        if (appContext == null || !appContext.isForceSendAllowed()) {
+        if (!properties.getSecurity().isForceSendEnabled()) {
             throw new BizException(ErrorCode.ADMIN_FORBIDDEN,
-                    "接入方未获得 forceSend 授权，无法绕过幂等与黑名单");
+                    "platform 未开启 forceSend，无法绕过幂等与黑名单");
         }
-        log.warn("forceSend used, appKey={}, scene={}, bizId={}",
-                command.getAppKey(), command.getSceneCode(), command.getBizId());
+        log.warn("forceSend used, scene={}, bizId={}",
+                command.getSceneCode(), command.getBizId());
         return true;
     }
 
-    private void applyMockFlag(AcceptContext context, AppContext appContext) {
-        boolean globalMock = sysConfigService.getBool(SysConfigService.MOCK_GLOBAL_ENABLED, false);
-        boolean appMock = appContext != null && appContext.isMockEnabled();
+    private void applyMockFlag(AcceptContext context) {
+        boolean globalMock = properties.getSecurity().isMockEnabled()
+                || sysConfigService.getBool(SysConfigService.MOCK_GLOBAL_ENABLED, false);
         boolean sceneMock = context.getScene() != null && context.getScene().isMockOn();
         boolean instanceMock = context.getChannelInstance() != null
                 && context.getChannelInstance().isMockOn();
-        context.setMock(globalMock || appMock || sceneMock || instanceMock);
+        context.setMock(globalMock || sceneMock || instanceMock);
     }
 
     private void resolveRetryPolicy(AcceptContext context) {

@@ -4,7 +4,6 @@ import com.enterprise.messagecenter.api.dto.MessageDetailResponse;
 import com.enterprise.messagecenter.api.dto.SendMessageRequest;
 import com.enterprise.messagecenter.api.dto.SendMessageResponse;
 import com.enterprise.messagecenter.auth.AppContext;
-import com.enterprise.messagecenter.auth.web.SignatureInterceptor;
 import com.enterprise.messagecenter.common.ApiResult;
 import com.enterprise.messagecenter.common.BizException;
 import com.enterprise.messagecenter.common.ErrorCode;
@@ -37,10 +36,16 @@ import java.util.Map;
 
 /**
  * 对外消息接口。
+ *
+ * <p>已移除 AccessKey/AccessSecret 签名鉴权，单租户部署：请求体不再需要 appKey，
+ * 平台统一使用 {@code mc.security.tenant-name} 作为落库标识。
  */
 @RestController
 @RequestMapping("/api/v1/messages")
 public class MessageController {
+
+    /** 发送模式：SYNC（默认）/ ASYNC */
+    private static final String HEADER_SEND_MODE = "X-MC-Send-Mode";
 
     private final MessageAcceptService acceptService;
     private final PreviewService previewService;
@@ -60,7 +65,6 @@ public class MessageController {
     @PostMapping
     public ApiResult<SendMessageResponse> send(@Valid @RequestBody SendMessageRequest request,
                                                HttpServletRequest httpRequest) {
-        assertAppKeyMatches(request.getAppKey());
         MessageCommand command = toCommand(request, httpRequest);
         AcceptResult result = acceptService.accept(command);
         return ApiResult.ok(describe(result), SendMessageResponse.from(result));
@@ -87,11 +91,11 @@ public class MessageController {
     }
 
     /**
-     * 查询消息状态。只能查自己 appKey 下的消息。
+     * 查询消息状态。单租户部署，不再限定 appKey。
      */
     @GetMapping("/{messageId}")
     public ApiResult<MessageDetailResponse> get(@PathVariable String messageId) {
-        Message message = queryService.getOwned(AppContext.currentAppKey(), messageId);
+        Message message = queryService.getOwned(messageId);
         MessageDetailResponse response = MessageDetailResponse.from(message);
         response.setAttempts(queryService.listAttempts(messageId).stream()
                 .map(MessageDetailResponse.AttemptView::from).toList());
@@ -104,7 +108,6 @@ public class MessageController {
     @PostMapping("/preview")
     public ApiResult<PreviewResult> preview(@Valid @RequestBody SendMessageRequest request,
                                             HttpServletRequest httpRequest) {
-        assertAppKeyMatches(request.getAppKey());
         MessageCommand command = toCommand(request, httpRequest);
         return ApiResult.ok(previewService.preview(command));
     }
@@ -116,12 +119,12 @@ public class MessageController {
     public ApiResult<Void> cancel(@PathVariable String messageId,
                                   @RequestBody(required = false) Map<String, String> body) {
         String reason = body == null ? null : body.get("reason");
-        queryService.cancel(AppContext.currentAppKey(), messageId, reason);
+        queryService.cancel(messageId, reason);
         return ApiResult.ok(null);
     }
 
     /**
-     * 按条件查询自己的消息。时间范围默认最近 24 小时，最长 90 天。
+     * 按条件查询消息。时间范围默认最近 24 小时，最长 90 天。单租户部署，不按 appKey 隔离。
      */
     @GetMapping
     public ApiResult<PageResult<MessageDetailResponse>> list(
@@ -137,7 +140,6 @@ public class MessageController {
             @RequestParam(defaultValue = "20") long size) {
 
         MessageQuery query = new MessageQuery();
-        query.setAppKey(AppContext.currentAppKey());
         query.setSceneCode(sceneCode);
         query.setBizId(bizId);
         query.setTenantId(tenantId);
@@ -155,17 +157,9 @@ public class MessageController {
         return ApiResult.ok(PageResult.of(records, result.getTotal(), result.getPage(), result.getSize()));
     }
 
-    private void assertAppKeyMatches(String bodyAppKey) {
-        String contextAppKey = AppContext.currentAppKey();
-        if (contextAppKey == null || !contextAppKey.equals(bodyAppKey)) {
-            throw new BizException(ErrorCode.ACCESS_KEY_INVALID,
-                    "请求体 appKey 与签名头 X-MC-Access-Key 不一致");
-        }
-    }
-
     private MessageCommand toCommand(SendMessageRequest request, HttpServletRequest httpRequest) {
         MessageCommand command = new MessageCommand();
-        command.setAppKey(request.getAppKey());
+        // appKey 不再由调用方提供：单租户下统一取 mc.security.tenant-name（MessageAcceptService 赋值）
         command.setSceneCode(request.getSceneCode());
         command.setBizId(request.getBizId());
         command.setTenantId(request.getTenantId());
@@ -180,9 +174,9 @@ public class MessageController {
         command.setVariables(request.getVariables());
         command.setForceSend(Boolean.TRUE.equals(request.getForceSend()));
         command.setCallbackUrl(request.getCallbackUrl());
-        command.setSendMode(SendMode.of(httpRequest.getHeader(SignatureInterceptor.HEADER_SEND_MODE)));
-        command.setClientIp(AppContext.current() == null ? null : AppContext.current().getClientIp());
-        command.setRequestId(AppContext.current() == null ? null : AppContext.current().getRequestId());
+        command.setSendMode(SendMode.of(httpRequest.getHeader(HEADER_SEND_MODE)));
+        command.setClientIp(AppContext.currentClientIp());
+        command.setRequestId(AppContext.currentRequestId());
         return command;
     }
 }

@@ -1,28 +1,22 @@
 package com.enterprise.messagecenter.auth;
 
 /**
- * 调用上下文。由签名拦截器在 preHandle 填充，afterCompletion 清理。
- * <p>业务代码通过 {@link #current()} 获取，禁止把 secret 传递到下层。
+ * 请求上下文。由 {@code AccessGuardInterceptor} 在 preHandle 填充，afterCompletion 清理。
+ *
+ * <p>平台已移除 AccessKey/AccessSecret 签名鉴权、按单租户部署，因此上下文里
+ * <b>不再有接入方身份</b>，只保留请求维度的信息（来源 IP、requestId），
+ * 供审计落库、黑名单 IP 规则与日志检索使用。
  */
 public final class AppContext {
 
     private static final ThreadLocal<AppContext> HOLDER = new ThreadLocal<>();
 
-    private final String appKey;
     private final String clientIp;
     private final String requestId;
-    private final boolean forceSendAllowed;
-    private final boolean mockEnabled;
-    private final int qpsLimit;
 
-    public AppContext(String appKey, String clientIp, String requestId,
-                      boolean forceSendAllowed, boolean mockEnabled, int qpsLimit) {
-        this.appKey = appKey;
+    public AppContext(String clientIp, String requestId) {
         this.clientIp = clientIp;
         this.requestId = requestId;
-        this.forceSendAllowed = forceSendAllowed;
-        this.mockEnabled = mockEnabled;
-        this.qpsLimit = qpsLimit;
     }
 
     public static void set(AppContext context) {
@@ -33,17 +27,18 @@ public final class AppContext {
         return HOLDER.get();
     }
 
-    public static String currentAppKey() {
+    public static String currentClientIp() {
         AppContext ctx = HOLDER.get();
-        return ctx == null ? null : ctx.appKey;
+        return ctx == null ? null : ctx.clientIp;
+    }
+
+    public static String currentRequestId() {
+        AppContext ctx = HOLDER.get();
+        return ctx == null ? null : ctx.requestId;
     }
 
     public static void clear() {
         HOLDER.remove();
-    }
-
-    public String getAppKey() {
-        return appKey;
     }
 
     public String getClientIp() {
@@ -52,17 +47,5 @@ public final class AppContext {
 
     public String getRequestId() {
         return requestId;
-    }
-
-    public boolean isForceSendAllowed() {
-        return forceSendAllowed;
-    }
-
-    public boolean isMockEnabled() {
-        return mockEnabled;
-    }
-
-    public int getQpsLimit() {
-        return qpsLimit;
     }
 }

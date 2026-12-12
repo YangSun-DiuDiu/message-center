@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.enterprise.messagecenter.admin.audit.AuditService;
 import com.enterprise.messagecenter.admin.security.RequireRole;
-import com.enterprise.messagecenter.auth.CredentialCache;
 import com.enterprise.messagecenter.common.ApiResult;
 import com.enterprise.messagecenter.common.BizException;
 import com.enterprise.messagecenter.common.ErrorCode;
@@ -36,8 +35,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 接入方管理。
- * <p>密钥只在创建与重置时返回一次明文，之后任何接口都不返回——防止密钥通过管理台泄露。
+ * 接入方档案管理。
+ *
+ * <p><b>平台已移除 AccessKey/AccessSecret 鉴权并改为单租户部署</b>，本模块不再参与任何
+ * 鉴权判断：t_app 与 t_app_scene 仅作运维档案（联系人、备注、历史密钥留痕）。
+ * 密钥字段保留只为兼容历史数据，修改后不会再影响调用方。
  */
 @RestController
 @RequestMapping("/admin/v1/apps")
@@ -48,18 +50,16 @@ public class AppAdminController {
     private final AppSceneMapper appSceneMapper;
     private final AesGcmCipher cipher;
     private final CacheEvictBus evictBus;
-    private final CredentialCache credentialCache;
     private final AuditService auditService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AppAdminController(AppMapper appMapper, AppSceneMapper appSceneMapper,
                               AesGcmCipher cipher, CacheEvictBus evictBus,
-                              CredentialCache credentialCache, AuditService auditService) {
+                              AuditService auditService) {
         this.appMapper = appMapper;
         this.appSceneMapper = appSceneMapper;
         this.cipher = cipher;
         this.evictBus = evictBus;
-        this.credentialCache = credentialCache;
         this.auditService = auditService;
     }
 
@@ -121,8 +121,7 @@ public class AppAdminController {
                     "appKey 已被占用（可能属于已删除的接入方），appKey 不可复用: " + request.getAppKey());
         }
 
-        credentialCache.evict(request.getAppKey());
-        evictBus.publish("app", request.getAppKey());
+        // 不再 publish("app", ...)：凭证缓存已随签名鉴权删除，无订阅方
         auditService.record("APP", "CREATE", request.getAppKey(), request);
 
         Map<String, Object> view = toView(app);
@@ -164,8 +163,6 @@ public class AppAdminController {
         app.setUpdatedBy("admin");
         appMapper.updateById(app);
 
-        credentialCache.evict(appKey);
-        evictBus.publish("app", appKey);
         auditService.record("APP", "UPDATE", appKey, request);
         return ApiResult.ok(toView(app));
     }
@@ -185,8 +182,6 @@ public class AppAdminController {
         app.setUpdatedBy("admin");
         appMapper.updateById(app);
 
-        credentialCache.evict(appKey);
-        evictBus.publish("app", appKey);
         auditService.record("APP", "RESET_SECRET", appKey, null);
 
         Map<String, Object> view = new LinkedHashMap<>();
@@ -203,8 +198,6 @@ public class AppAdminController {
         App app = requireApp(appKey);
         appMapper.deleteById(app.getId());
         appSceneMapper.delete(new LambdaQueryWrapper<AppScene>().eq(AppScene::getAppKey, appKey));
-        credentialCache.evict(appKey);
-        evictBus.publish("app", appKey);
         auditService.record("APP", "DELETE", appKey, null);
         return ApiResult.ok(null);
     }

@@ -15,8 +15,10 @@ server:
     encoding:
       charset: UTF-8
       force: true
-  # 反向代理场景下取真实客户端 IP（签名白名单、审计需要）
-  forward-headers-strategy: native
+  # 不交给 Tomcat 改写 remoteAddr：它只按"对端是否内网"判断是否可信，
+  # 内网客户端伪造 X-Forwarded-For 同样会被采纳。真实 IP 由 IpUtils 按
+  # mc.security.trusted-proxies 自行解析（见 docs/11-代码评审.md §7.1）。
+  forward-headers-strategy: none
 
 spring:
   application:
@@ -149,26 +151,43 @@ mc:
     default-ladder: [60, 300, 900]
     max-retry: 3
 
-  signature:
-    # 签名时间戳容差。太小会因时钟漂移误拒，太大会放大重放窗口
-    timestamp-window-sec: 300
-    nonce-ttl-sec: 300
-
   callback:
     retry-ladder: [30, 120, 600]
     connect-timeout-ms: 3000
     read-timeout-ms: 5000
-    scan-interval-ms: 10000
     batch-size: 50
+    # 「投递中」超过该秒数未回写结果视为进程崩溃，可被其它实例重新抢占。
+    # 必须明显大于 read-timeout-ms，否则慢回调会被误判卡死 → 重复投递。
+    stuck-timeout-sec: 120
+    # 回调报文 HMAC-SHA256 签名密钥（业务方据此验真）。留空则不携带签名头，
+    # 生产必须配置，建议 openssl rand -base64 32 生成。
+    signing-secret: ${MC_CALLBACK_SIGNING_SECRET:}
 
   security:
+    # 单租户标识：写入 t_message.app_key，仅用于溯源与统计，不参与鉴权
+    tenant-name: ${MC_TENANT_NAME:default}
+    # 对外接口已移除 AccessKey/AccessSecret 签名，来源 IP 白名单是仅剩的访问控制。
+    # 逗号分隔，支持单 IP 与 IPv4 CIDR（如 "192.168.1.0/24,10.0.0.8"）。留空 = 不限制。
+    # 生产强烈建议配置为实际调用方网段。
+    ip-whitelist: ${MC_IP_WHITELIST:}
+    # 全局 QPS 上限，0 = 不限
+    qps-limit: ${MC_QPS_LIMIT:0}
+    # 是否允许请求体里的 forceSend（绕过幂等与黑名单）。默认关闭，
+    # 因为已无接入方身份可用于"按调用方授权"。
+    force-send-enabled: ${MC_FORCE_SEND_ENABLED:false}
+    # 全局 MOCK：只渲染不真发
+    mock-enabled: ${MC_MOCK_ENABLED:false}
     # 生产必须 false：允许回调内网地址 = 给 SSRF 开门
     callback-allow-private-ip: false
     callback-domain-whitelist: []
-
-  debug:
-    # 暴露 /api/v1/debug/sign-check，生产必须 false
-    sign-check-enabled: false
+    # 可信反向代理（IP 或 CIDR）。只有 TCP 对端在此列表内，才会采信 X-Forwarded-For。
+    # 留空 = 谁都不信，只认 TCP 对端地址；部署在 nginx 之后时必须填代理地址，
+    # 否则 IP 白名单看到的是代理 IP，会被全部拒绝。
+    #
+    # 例：代理与本服务同机（nginx → 127.0.0.1）
+    # trusted-proxies:
+    #   - 127.0.0.1
+    trusted-proxies: []
 
   admin:
     # 留空则由 master-key 派生；独立部署管理端时建议单独配置

@@ -23,10 +23,10 @@ spring:
 
 mc:
   # 开发环境允许宽松一点，便于本地用 MOCK 演练
-  debug:
-    sign-check-enabled: true
   security:
     callback-allow-private-ip: true
+    # 本地联调默认打开全局 MOCK，避免误发真实短信
+    mock-enabled: true
 
 logging:
   level:

@@ -10,7 +10,8 @@
 |---|---|---|
 | ✅ 设计基线 | [docs/01-架构设计.md](docs/01-架构设计.md) | 技术选型、总体架构、权责边界、关系模型、消息契约、核心模块、调度时序 |
 | ✅ 设计基线 | [docs/02-数据库设计.md](docs/02-数据库设计.md) | 16 张表完整 DDL、索引理由、状态机、容量规划 |
-| ✅ 设计基线 | [docs/03-接口设计.md](docs/03-接口设计.md) | 签名算法推导、对外/管理 API 设计、错误码、后台页面清单 |
+| ✅ 设计基线 | [docs/03-接口设计.md](docs/03-接口设计.md) | 无凭证接入约定、对外/管理 API 设计、错误码、后台页面清单 |
+| ✅ 接口文档 | [docs/08-接口调用文档.md](docs/08-接口调用文档.md) | 照着能跑通的调用手册（调用示例、业务 API、回调契约、管理 API 清单） |
 | ✅ 设计基线 | [docs/04-监控与安全.md](docs/04-监控与安全.md) | Prometheus 指标、告警规则、密钥体系、脱敏、安全清单 |
 | ✅ 设计基线 | [docs/05-落地计划.md](docs/05-落地计划.md) | Phase 1 范围、里程碑、15 项踩坑清单、22 项异常测试清单 |
 | ✅ 源代码 | 9 个 Maven 模块 | 见下方"工程结构" |
@@ -23,7 +24,7 @@
 | ✅ 部署记录 | [docs/10-部署记录.md](docs/10-部署记录.md) | 真机（115.159.194.149）部署实测：资源体检、8081/JVM 收口决策、验证结果、5 个部署期缺陷 |
 | ✅ 测试脚本 | [scripts/smoke_test.py](scripts/smoke_test.py) | 50 项自动化验收，纯标准库，可直接在生产复制品上回归 |
 | ✅ 联调工具 | [scripts/channel_drill.py](scripts/channel_drill.py) | 打一条真实短信/微信并跟踪到终态，用于真实渠道联调与上线验收 |
-| ✅ 部署验收 | [scripts/deploy_e2e.py](scripts/deploy_e2e.py) | 18 项真实签名端到端：建场景/模板/渠道/接入方 → 发送 → 幂等 → 清理，跑完不留脏数据 |
+| ✅ 部署验收 | [scripts/deploy_e2e.py](scripts/deploy_e2e.py) | 真实端到端：建场景/模板/渠道 → 发送 → 幂等 → 清理，跑完不留脏数据 |
 
 ### 工程结构
 
@@ -38,7 +39,7 @@ message-center/
 │   ├─ mc-channel-api/         MessageChannelSender SPI（新增渠道只依赖这里）
 │   └─ mc-channel-impl/        阿里云短信、微信服务号、Mock
 ├── mc-core/                   受理责任链、路由、模板渲染、调度、重试、回调、查询
-├── mc-api/                    对外 Controller + 签名拦截器
+├── mc-api/                    对外 Controller + 请求上下文/白名单拦截器
 ├── mc-admin/                  管理 Controller + JWT + 审计
 ├── mc-bootstrap/              启动类、application-{dev,test,prod}.yml、db/*.sql
 ├── deploy/                   install.sh / preflight.sh / db-init.sh / verify.sh
@@ -46,7 +47,7 @@ message-center/
 └── scripts/
     ├── smoke_test.py         50 项验收回归（跑在 MOCK 上）
     ├── channel_drill.py      真实渠道联调探针（发一条、盯到底）
-    └── deploy_e2e.py         部署后的真实签名端到端（建→发→幂等→清理）
+    └── deploy_e2e.py         部署后的真实端到端（建→发→幂等→清理）
 ```
 
 ---
@@ -89,7 +90,7 @@ JDK 17 · Spring Boot 3.2 · MySQL 8.0 · Redis 7
 ### 核心链路
 
 ```
-业务系统 ──POST /api/v1/messages──► 签名校验 ──► 参数校验 ──► 场景授权
+业务系统 ──POST /api/v1/messages──► IP 白名单 ──► 参数校验 ──► 场景校验
    │                                                      │
    │                                              黑名单 ──► 幂等去重 ──► 限流
    │                                                      │
@@ -180,7 +181,7 @@ Nginx (TLS/限流)  ──►  message-center ×N (无状态)  ──►  MySQL 
 |---|---|
 | 架构评审 | 01 全文 → 02 第 0/1/6 节 → 05 第 2/5 节 |
 | 后端开发 | 01 第 5/6 节 → 02 全文 → 03 第 1/3 节 → 05 第 3.3 节（踩坑清单） |
-| 接入方 | **08 全文**（签名示例 + 发送接口 + 回调验签）→ 03 第 1/3 节（设计推导） |
+| 接入方 | **08 全文**（无凭证调用示例 + 发送接口 + 回调验签）→ 03 第 1/3 节（设计推导） |
 | 运维 | **07 全文**（部署/升级/备份/告警）→ 04 全文 |
 | 安全评审 | 04 第 2 节 → 02 第 2.1/3.1.3 节 |
 

@@ -24,8 +24,11 @@ import java.util.List;
  *   <li><b>卡死恢复</b>：捞取 SENDING 超时的消息（发送中进程被 kill）</li>
  * </ol>
  *
- * <p>多实例用 Redis 锁保证同时只有一个实例在扫描；真正的互斥仍由
- * {@code UPDATE ... WHERE status=?} 的原子抢占兜底。
+ * <p><b>锁的范围</b>：只有前两件事（一次 DB 查询 + 提交线程池，毫秒级）在锁内，
+ * 保证多实例只有一个在扫描；回调投递是慢操作（单条 readTimeout 5s，批量 50 条
+ * 最坏 250s），必须放在锁外——放进 30s TTL 的锁里，锁必然提前过期，
+ * 第二个实例就会开始重复投递。回调的多实例互斥由 {@code callback_task.status}
+ * 的任务级抢占保证，不依赖这把锁。
  */
 @Component
 public class RetryScheduler {
@@ -59,14 +62,19 @@ public class RetryScheduler {
 
     @Scheduled(fixedDelayString = "${mc.dispatch.scan-interval-ms:10000}", initialDelay = 15000)
     public void scan() {
+        metrics.markSchedulerRun();
+        dispatchDueMessagesUnderLock();
+        // 锁外：带任务级抢占，多实例安全
+        processCallbacks();
+    }
+
+    private void dispatchDueMessagesUnderLock() {
         String token = lock.tryLock("retry-scheduler", LOCK_TTL);
         if (token == null) {
             return;
         }
         try {
-            metrics.markSchedulerRun();
             dispatchDueMessages();
-            processCallbacks();
         } catch (Exception e) {
             log.error("retry scheduler scan failed", e);
         } finally {

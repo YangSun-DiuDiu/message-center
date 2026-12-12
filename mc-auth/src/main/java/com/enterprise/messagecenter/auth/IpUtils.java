@@ -2,35 +2,71 @@ package com.enterprise.messagecenter.auth;
 
 import com.enterprise.messagecenter.common.BizException;
 import com.enterprise.messagecenter.common.ErrorCode;
+import com.enterprise.messagecenter.infrastructure.config.MessageCenterProperties;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
  * IP 工具：取真实客户端 IP、校验白名单（支持 CIDR）。
+ *
+ * <p><b>关于转发头</b>：{@code X-Forwarded-For} / {@code X-Real-IP} 是调用方可以随意伪造的，
+ * 直接取用等于把 IP 白名单的决定权交给请求方。因此这里只在「TCP 对端本身是可信代理」时
+ * 才解析转发链，并且从右往左跳过可信代理、取第一个不可信地址——最左侧那一段是客户端
+ * 自己写进来的，不可信。
+ *
+ * <p>可信代理由 {@code mc.security.trusted-proxies} 配置；留空表示谁都不信，
+ * 一律使用 {@code getRemoteAddr()}。
  */
 @Component
 public class IpUtils {
 
     private static final Pattern IPV4 = Pattern.compile("^\\d{1,3}(\\.\\d{1,3}){3}$");
 
+    private static final String HEADER_FORWARDED_FOR = "X-Forwarded-For";
+    private static final String HEADER_REAL_IP = "X-Real-IP";
+
+    private final MessageCenterProperties properties;
+
+    public IpUtils(MessageCenterProperties properties) {
+        this.properties = properties;
+    }
+
     /**
-     * 取真实 IP。优先 X-Forwarded-For 首个地址（最接近客户端），其次 X-Real-IP。
-     * <p>前提：网关/Nginx 已正确设置这些头且不可被外部伪造覆盖。
+     * 取真实 IP。
+     *
+     * <p>对端不是可信代理时，转发头一律忽略，返回 TCP 对端地址。
+     * 对端是可信代理时，按 {@code X-Forwarded-For} 从右往左找第一个不可信地址；
+     * 全部命可信代理（或没有该头）时回落 {@code X-Real-IP}、最后回落对端地址。
      */
     public String getClientIp(jakarta.servlet.http.HttpServletRequest request) {
-        String xff = request.getHeader("X-Forwarded-For");
+        String remote = normalize(request.getRemoteAddr());
+        if (!isTrustedProxy(remote)) {
+            // 直连，或代理未登记：转发头可能是调用方伪造的，不能采信
+            return remote;
+        }
+
+        String xff = request.getHeader(HEADER_FORWARDED_FOR);
         if (xff != null && !xff.isBlank()) {
-            String first = xff.split(",")[0].trim();
-            if (!first.isEmpty()) {
-                return first;
+            String[] hops = xff.split(",");
+            for (int i = hops.length - 1; i >= 0; i--) {
+                String hop = normalize(hops[i]);
+                if (hop.isEmpty()) {
+                    continue;
+                }
+                if (isTrustedProxy(hop)) {
+                    continue;
+                }
+                return hop;
             }
         }
-        String realIp = request.getHeader("X-Real-IP");
+
+        String realIp = request.getHeader(HEADER_REAL_IP);
         if (realIp != null && !realIp.isBlank()) {
-            return realIp.trim();
+            return normalize(realIp);
         }
-        return request.getRemoteAddr();
+        return remote;
     }
 
     /**
@@ -60,7 +96,22 @@ public class IpUtils {
         return false;
     }
 
+    /** 是否登记为可信反向代理。未配置或解析不出地址时恒为 false（谁都不信）。 */
+    public boolean isTrustedProxy(String ip) {
+        if (ip == null || ip.isBlank()) {
+            return false;
+        }
+        List<String> proxies = properties.getSecurity().getTrustedProxies();
+        if (proxies == null || proxies.isEmpty()) {
+            return false;
+        }
+        return isAllowed(normalize(ip), String.join(",", proxies));
+    }
+
     private String normalize(String ip) {
+        if (ip == null) {
+            return "";
+        }
         String v = ip.trim();
         if (v.startsWith("::ffff:")) {
             v = v.substring(7);
