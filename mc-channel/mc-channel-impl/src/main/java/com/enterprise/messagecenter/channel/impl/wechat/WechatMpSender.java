@@ -70,26 +70,30 @@ public class WechatMpSender implements MessageChannelSender {
         }
 
         String body = buildBody(context, templateId);
-        String token = tokenManager.getToken(appId, appSecret);
-        if (token == null) {
-            return SendResult.failed(ChannelErrorCodes.AUTH_ERROR,
-                    "获取微信 access_token 失败，请检查 appId/appSecret 与 IP 白名单", elapsed(start));
+        TokenFetch tokenFetch = tokenManager.getToken(appId, appSecret);
+        if (!tokenFetch.isOk()) {
+            // 永久性失败（appId/appSecret 错、IP 未白名单）→ 直接终态，人工改配置后重投；
+            // 瞬时性失败（网络抖动、接口繁忙）→ 标可重试，交给重试阶梯，不能一枪打死
+            return tokenFetch.isTransient()
+                    ? SendResult.retryable(ChannelErrorCodes.NETWORK, tokenFetch.detail(), elapsed(start))
+                    : SendResult.failed(ChannelErrorCodes.AUTH_ERROR, tokenFetch.detail(), elapsed(start));
         }
 
-        SendResult first = doSend(token, body, context, start);
-        if (first.isSuccess() || first.getErrorCode() == null
-                || !first.getErrorCode().equals(ChannelErrorCodes.TOKEN_EXPIRED)) {
+        SendResult first = doSend(tokenFetch.token(), body, context, start);
+        if (first.isSuccess() || !ChannelErrorCodes.TOKEN_EXPIRED.equals(first.getErrorCode())) {
             return first;
         }
 
         // token 失效：作废缓存后重试一次。这是唯一允许在 sender 内部重试的场景——
         // 重试成本低且几乎必然成功，上抛给调度层会浪费一个 1 分钟的重试窗口。
         tokenManager.invalidate(appId);
-        String refreshed = tokenManager.getToken(appId, appSecret);
-        if (refreshed == null) {
+        TokenFetch refreshed = tokenManager.getToken(appId, appSecret);
+        if (!refreshed.isOk()) {
+            // 拿不到新 token 就保留第一次的结果（TOKEN_EXPIRED 本身可重试），
+            // 比用一个"取 token 失败"覆盖掉更贴近真实现场
             return first;
         }
-        return doSend(refreshed, body, context, start);
+        return doSend(refreshed.token(), body, context, start);
     }
 
     private SendResult doSend(String token, String body, SendContext context, long start) {
@@ -121,8 +125,16 @@ public class WechatMpSender implements MessageChannelSender {
                     "微信接口访问超时: " + e.getMessage(), elapsed(start));
         } catch (HttpStatusCodeException e) {
             int status = e.getStatusCode().value();
-            String errorCode = status >= 500 ? ChannelErrorCodes.SERVER_5XX : ChannelErrorCodes.PARAM_ERROR;
-            return SendResult.retryable(errorCode, "微信 HTTP " + status, elapsed(start));
+            String detail = "微信 HTTP " + status + " " + e.getStatusText();
+            // 关键：4xx 说明我们自己的请求有问题（网关层拒绝），重试必然同样失败，
+            // 只有 5xx 与 429（限流）才值得再试
+            if (status >= 500) {
+                return SendResult.retryable(ChannelErrorCodes.SERVER_5XX, detail, elapsed(start));
+            }
+            if (status == 429) {
+                return SendResult.retryable(ChannelErrorCodes.RATE_LIMITED, detail, elapsed(start));
+            }
+            return SendResult.failed(ChannelErrorCodes.PARAM_ERROR, detail, elapsed(start));
         } catch (Exception e) {
             log.error("wechat mp send failed unexpectedly, messageId={}", context.getMessageId(), e);
             return SendResult.retryable(ChannelErrorCodes.UNKNOWN,
@@ -175,42 +187,11 @@ public class WechatMpSender implements MessageChannelSender {
     }
 
     private SendResult mapError(int errcode, String errmsg, long cost, String raw) {
-        String errorCode;
-        boolean retryable;
-        switch (errcode) {
-            case 40001, 40014, 42001 -> {
-                errorCode = ChannelErrorCodes.TOKEN_EXPIRED;
-                retryable = true;
-            }
-            case 45009, 45011 -> {
-                errorCode = ChannelErrorCodes.RATE_LIMITED;
-                retryable = true;
-            }
-            case -1, 50001, 50002 -> {
-                errorCode = ChannelErrorCodes.SERVER_5XX;
-                retryable = true;
-            }
-            case 40003, 43004, 40032 -> {
-                errorCode = ChannelErrorCodes.INVALID_RECEIVER;
-                retryable = false;
-            }
-            case 40037, 41028, 41029, 41030 -> {
-                errorCode = ChannelErrorCodes.TEMPLATE_DISABLED;
-                retryable = false;
-            }
-            case 40013, 40125, 40164 -> {
-                errorCode = ChannelErrorCodes.AUTH_ERROR;
-                retryable = false;
-            }
-            default -> {
-                errorCode = ChannelErrorCodes.PARAM_ERROR;
-                retryable = false;
-            }
-        }
-        String msg = "[" + errcode + "] " + errmsg;
-        SendResult result = retryable
-                ? SendResult.retryable(errorCode, msg, cost)
-                : SendResult.failed(errorCode, msg, cost);
+        WechatErrorMapper.Classification c = WechatErrorMapper.classify(errcode);
+        String msg = "[" + errcode + "] " + errmsg + "；" + c.hint();
+        SendResult result = c.retryable()
+                ? SendResult.retryable(c.errorCode(), msg, cost)
+                : SendResult.failed(c.errorCode(), msg, cost);
         return result.withRaw(null, raw);
     }
 

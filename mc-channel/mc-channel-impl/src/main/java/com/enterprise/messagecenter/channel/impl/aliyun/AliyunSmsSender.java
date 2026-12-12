@@ -115,32 +115,15 @@ public class AliyunSmsSender implements MessageChannelSender {
     }
 
     /**
-     * 阿里云错误码 → 平台归一类错误码。
+     * 阿里云错误码 → 平台归一类错误码，具体映射表见 {@link AliyunErrorMapper}。
      * <p>原则：只有"过一会儿可能恢复"的错误才标可重试；账号、模板、号码类问题重试无意义且会放大故障。
      */
     private SendResult mapError(String code, String message, long cost, String raw) {
-        String errorCode = switch (code == null ? "" : code) {
-            case "isv.BUSINESS_LIMIT_CONTROL", "isv.DAY_LIMIT_CONTROL",
-                 "isv.MONTH_LIMIT_CONTROL", "isp.SYSTEM_ERROR",
-                 "isv.SYSTEM_ERROR", "ServiceUnavailable" -> ChannelErrorCodes.RATE_LIMITED;
-            case "isv.AMOUNT_NOT_ENOUGH", "isv.OUT_OF_SERVICE" -> ChannelErrorCodes.QUOTA_EXHAUSTED;
-            case "isv.MOBILE_NUMBER_ILLEGAL", "isv.MOBILE_COUNT_OVER_LIMIT",
-                 "isv.BLACK_KEY_CONTROL_LIMIT" -> ChannelErrorCodes.INVALID_RECEIVER;
-            case "isv.SMS_TEMPLATE_ILLEGAL", "isv.TEMPLATE_MISSING_PARAMETERS",
-                 "isv.INVALID_JSON_PARAM", "isv.TEMPLATE_UNDER_REVIEW" -> ChannelErrorCodes.TEMPLATE_DISABLED;
-            case "isv.SMS_SIGNATURE_ILLEGAL", "isv.SIGNATURE_NOT_MATCH",
-                 "SignatureDoesNotMatch", "InvalidAccessKeyId.NotFound" -> ChannelErrorCodes.AUTH_ERROR;
-            case "isv.PARAM_LENGTH_LIMIT", "isv.PARAM_NOT_SUPPORT_URL",
-                 "isv.BUSINESS_LIMIT_CONTROL_BY_PHONE" -> ChannelErrorCodes.PARAM_ERROR;
-            default -> ChannelErrorCodes.UNKNOWN;
-        };
-
-        boolean retryable = errorCode.equals(ChannelErrorCodes.RATE_LIMITED)
-                || errorCode.equals(ChannelErrorCodes.SERVER_5XX);
-
-        SendResult result = retryable
-                ? SendResult.retryable(errorCode, "[" + code + "] " + message, cost)
-                : SendResult.failed(errorCode, "[" + code + "] " + message, cost);
+        AliyunErrorMapper.Classification c = AliyunErrorMapper.classify(code);
+        String detail = "[" + code + "] " + message + "；" + c.hint();
+        SendResult result = c.retryable()
+                ? SendResult.retryable(c.errorCode(), detail, cost)
+                : SendResult.failed(c.errorCode(), detail, cost);
         return result.withRaw(null, raw);
     }
 
