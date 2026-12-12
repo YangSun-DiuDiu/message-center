@@ -171,6 +171,11 @@ mc:
   admin:
     # 留空则由 master-key 派生；独立部署管理端时建议单独配置
     jwt-secret: ${MC_ADMIN_JWT_SECRET:}
+    # 首启创建 admin 时使用的口令，仅首次生效，登录后必须改密。
+    # 必须在这里显式绑定：Spring 的宽松绑定只有 MC_ADMIN_PASSWORD →
+    # mc.admin.password，并不会落到 mc.admin.bootstrap-password 上。
+    # 少了这一行，env 里填的口令会被静默忽略，线上留下默认的 Admin@12345。
+    bootstrap-password: ${MC_ADMIN_PASSWORD:Admin@12345}
     token-ttl-hours: 8
     login-fail-limit: 5
     login-lock-minutes: 15
