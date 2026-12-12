@@ -76,6 +76,9 @@ public class Message {
 
     private Integer forceSend;
 
+    /** 是否 MOCK 发送，1 表示未真实投递 */
+    private Integer mock;
+
     private String clientIp;
 
     private String requestId;

@@ -25,7 +25,9 @@ public enum MessageStatus {
     /** 可重试失败，等待下次调度 */
     FAILED_RETRYABLE(false),
     /** 重试耗尽，需人工介入 */
-    DEAD_LETTER(true);
+    DEAD_LETTER(true),
+    /** 业务方在重试间隙主动撤回 */
+    CANCELLED(true);
 
     private final boolean terminal;
 

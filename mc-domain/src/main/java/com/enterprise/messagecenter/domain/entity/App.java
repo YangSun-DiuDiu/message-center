@@ -66,7 +66,7 @@ public class App {
         return status != null && status == 1;
     }
 
-    public boolean isMockEnabled() {
+    public boolean isMockOn() {
         return mockEnabled != null && mockEnabled == 1;
     }
 

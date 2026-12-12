@@ -68,7 +68,7 @@ public class Scene {
         return allowFallback != null && allowFallback == 1;
     }
 
-    public boolean isMockEnabled() {
+    public boolean isMockOn() {
         return mockEnabled != null && mockEnabled == 1;
     }
 }

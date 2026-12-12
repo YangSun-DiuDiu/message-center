@@ -15,6 +15,9 @@ public interface MessageMapper extends BaseMapper<Message> {
     /**
      * 原子抢占。返回 1 表示抢到，0 表示已被其他实例处理或状态已变化。
      * <p>不用 SELECT ... FOR UPDATE：单语句原子操作，无长事务、无锁等待。
+     * <p>SENDING 状态必须带时间条件，否则会抢占「正在发送中」的消息导致重复投递。
+     * <p>注意：本注解不是 {@code <script>} 形式，SQL 按纯文本下发，
+     * 因此比较符必须写 {@code <}，写成 {@code &lt;} 会被 MySQL 当作 {@code & lt ;} 解析。
      */
     @Update("""
             UPDATE t_message
@@ -23,9 +26,13 @@ public interface MessageMapper extends BaseMapper<Message> {
                    dispatch_at = NOW(3),
                    updated_at = NOW(3)
              WHERE id = #{id}
-               AND status IN ('ACCEPTED', 'FAILED_RETRYABLE', 'SENDING')
+               AND (status IN ('ACCEPTED', 'FAILED_RETRYABLE')
+                    OR (status = 'SENDING'
+                        AND dispatch_at < DATE_SUB(NOW(3), INTERVAL #{stuckSec} SECOND)))
             """)
-    int tryClaim(@Param("id") Long id, @Param("workerId") String workerId);
+    int tryClaim(@Param("id") Long id,
+                 @Param("workerId") String workerId,
+                 @Param("stuckSec") int stuckSec);
 
     /**
      * 捞取可发送的消息：
