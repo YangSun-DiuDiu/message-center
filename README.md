@@ -16,6 +16,8 @@
 | ✅ 源代码 | 9 个 Maven 模块 | 见下方"工程结构" |
 | ✅ 测试报告 | [docs/06-测试报告.md](docs/06-测试报告.md) | 50 项用例实测结果 + 7 个缺陷的根因与修复 |
 | ✅ 部署方案 | [docs/07-部署方案.md](docs/07-部署方案.md) + [deploy/](deploy/) | Ubuntu 22.04 部署手册、一键安装与启停脚本、systemd 单元、Nginx 示例 |
+| ✅ 部署自检 | [deploy/preflight.sh](deploy/preflight.sh) + [deploy/verify.sh](deploy/verify.sh) | 装前 11 组前置条件、装后 22 项连通性验证，失败即给出可复制的修复命令 |
+| ✅ 库表初始化 | [deploy/db-init.sh](deploy/db-init.sh) | 按正确顺序串起 建库授权→建表→灌配置→表级授权（顺序反了会报 1146/1147） |
 | ✅ 接口文档 | [docs/08-接口调用文档.md](docs/08-接口调用文档.md) | 照着能跑通的调用手册（签名示例、业务 API、回调契约、管理 API 清单） |
 | ✅ 联调手册 | [docs/09-渠道联调手册.md](docs/09-渠道联调手册.md) | 阿里云/微信错误码 → 归类 → 是否重试 → 处置全表，真实渠道联调 7 步与上线清单 |
 | ✅ 测试脚本 | [scripts/smoke_test.py](scripts/smoke_test.py) | 50 项自动化验收，纯标准库，可直接在生产复制品上回归 |
@@ -37,7 +39,8 @@ message-center/
 ├── mc-api/                    对外 Controller + 签名拦截器
 ├── mc-admin/                  管理 Controller + JWT + 审计
 ├── mc-bootstrap/              启动类、application-{dev,test,prod}.yml、db/*.sql
-├── deploy/                   install.sh / ctl.sh / systemd / nginx / init-db.sql
+├── deploy/                   install.sh / preflight.sh / db-init.sh / verify.sh
+│                             ctl.sh / systemd / nginx / init-db.sql
 └── scripts/
     ├── smoke_test.py         50 项验收回归（跑在 MOCK 上）
     └── channel_drill.py      真实渠道联调探针（发一条、盯到底）
