@@ -44,3 +44,6 @@ application-local.properties
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---------- 部署凭据（本地副本，绝不入库） ----------
+.workbuddy/memory/deploy-secrets.local.md
