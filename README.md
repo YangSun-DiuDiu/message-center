@@ -6,16 +6,64 @@
 
 ## 交付物索引
 
-| 阶段 | 文档 | 内容 |
+| 阶段 | 交付物 | 内容 |
 |---|---|---|
 | ✅ 设计基线 | [docs/01-架构设计.md](docs/01-架构设计.md) | 技术选型、总体架构、权责边界、关系模型、消息契约、核心模块、调度时序 |
 | ✅ 设计基线 | [docs/02-数据库设计.md](docs/02-数据库设计.md) | 16 张表完整 DDL、索引理由、状态机、容量规划 |
-| ✅ 设计基线 | [docs/03-接口设计.md](docs/03-接口设计.md) | 签名算法、对外/管理 API、错误码、后台页面清单 |
+| ✅ 设计基线 | [docs/03-接口设计.md](docs/03-接口设计.md) | 签名算法推导、对外/管理 API 设计、错误码、后台页面清单 |
 | ✅ 设计基线 | [docs/04-监控与安全.md](docs/04-监控与安全.md) | Prometheus 指标、告警规则、密钥体系、脱敏、安全清单 |
-| ✅ 设计基线 | [docs/05-落地计划.md](docs/05-落地计划.md) | Phase 1 范围、里程碑、22 项异常测试清单、验收标准 |
-| ⏳ 待产出 | 源代码 | Phase 1 实现 |
-| ⏳ 待产出 | 测试报告 | 依据 05 文档 3.4 清单逐项记录 |
-| ⏳ 待产出 | 部署方案 | Ubuntu 22.04 部署手册 + 脚本 |
+| ✅ 设计基线 | [docs/05-落地计划.md](docs/05-落地计划.md) | Phase 1 范围、里程碑、15 项踩坑清单、22 项异常测试清单 |
+| ✅ 源代码 | 9 个 Maven 模块 | 见下方"工程结构" |
+| ✅ 测试报告 | [docs/06-测试报告.md](docs/06-测试报告.md) | 50 项用例实测结果 + 6 个缺陷的根因与修复 |
+| ✅ 部署方案 | [docs/07-部署方案.md](docs/07-部署方案.md) + [deploy/](deploy/) | Ubuntu 22.04 部署手册、一键安装与启停脚本、systemd 单元、Nginx 示例 |
+| ✅ 接口文档 | [docs/08-接口调用文档.md](docs/08-接口调用文档.md) | 照着能跑通的调用手册（签名示例、业务 API、回调契约、管理 API 清单） |
+| ✅ 测试脚本 | [scripts/smoke_test.py](scripts/smoke_test.py) | 50 项自动化验收，纯标准库，可直接在生产复制品上回归 |
+
+### 工程结构
+
+```
+message-center/
+├── pom.xml                    聚合 POM（9 模块）
+├── mc-common/                 ApiResult、ErrorCode、异常、雪花ID、脱敏、哈希
+├── mc-domain/                 16 张表实体 + Mapper + 枚举
+├── mc-infrastructure/         Redis(Lua 限流/锁)、AES-GCM、MyBatis、线程池、指标
+├── mc-auth/                   HMAC 验签、凭证缓存、nonce、IP 白名单
+├── mc-channel/
+│   ├─ mc-channel-api/         MessageChannelSender SPI（新增渠道只依赖这里）
+│   └─ mc-channel-impl/        阿里云短信、微信服务号、Mock
+├── mc-core/                   受理责任链、路由、模板渲染、调度、重试、回调、查询
+├── mc-api/                    对外 Controller + 签名拦截器
+├── mc-admin/                  管理 Controller + JWT + 审计
+├── mc-bootstrap/              启动类、application-{dev,test,prod}.yml、db/*.sql
+├── deploy/                   install.sh / ctl.sh / systemd / nginx / init-db.sql
+└── scripts/smoke_test.py     验收测试
+```
+
+---
+
+## 快速开始（本地 3 分钟）
+
+```bash
+# 1. 依赖：JDK 17+、Maven、MySQL 8.0.13+、Redis 6+
+mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS message_center DEFAULT CHARSET utf8mb4"
+
+# 2. 构建
+mvn -DskipTests package
+
+# 3. 启动（dev profile 会自动建表并灌初始数据）
+export MC_MASTER_KEY=$(openssl rand -base64 32)
+export MC_DB_PASSWORD='你的数据库密码'
+java -jar mc-bootstrap/target/message-center.jar --spring.profiles.active=dev
+
+# 4. 健康检查
+curl -s localhost:8080/actuator/health
+
+# 5. 跑验收（50 项，含 MOCK 链路、重试死信、回调验签）
+python3 scripts/smoke_test.py
+```
+
+首次启动会自动创建管理员 `admin`，密码取自 `MC_ADMIN_PASSWORD`（默认 `Admin@12345`），**登录后请立即修改**。
+
 
 ---
 
@@ -122,7 +170,7 @@ Nginx (TLS/限流)  ──►  message-center ×N (无状态)  ──►  MySQL 
 |---|---|
 | 架构评审 | 01 全文 → 02 第 0/1/6 节 → 05 第 2/5 节 |
 | 后端开发 | 01 第 5/6 节 → 02 全文 → 03 第 1/3 节 → 05 第 3.3 节（踩坑清单） |
-| 接入方 | 03 第 1/3 节（签名 + 发送接口 + 回调） |
-| 运维 | 04 全文 → 05 第 4.4 节 |
+| 接入方 | **08 全文**（签名示例 + 发送接口 + 回调验签）→ 03 第 1/3 节（设计推导） |
+| 运维 | **07 全文**（部署/升级/备份/告警）→ 04 全文 |
 | 安全评审 | 04 第 2 节 → 02 第 2.1/3.1.3 节 |
-"# message-center" 
+
