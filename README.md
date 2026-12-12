@@ -20,8 +20,10 @@
 | ✅ 库表初始化 | [deploy/db-init.sh](deploy/db-init.sh) | 按正确顺序串起 建库授权→建表→灌配置→表级授权（顺序反了会报 1146/1147） |
 | ✅ 接口文档 | [docs/08-接口调用文档.md](docs/08-接口调用文档.md) | 照着能跑通的调用手册（签名示例、业务 API、回调契约、管理 API 清单） |
 | ✅ 联调手册 | [docs/09-渠道联调手册.md](docs/09-渠道联调手册.md) | 阿里云/微信错误码 → 归类 → 是否重试 → 处置全表，真实渠道联调 7 步与上线清单 |
+| ✅ 部署记录 | [docs/10-部署记录.md](docs/10-部署记录.md) | 真机（115.159.194.149）部署实测：资源体检、8081/JVM 收口决策、验证结果、5 个部署期缺陷 |
 | ✅ 测试脚本 | [scripts/smoke_test.py](scripts/smoke_test.py) | 50 项自动化验收，纯标准库，可直接在生产复制品上回归 |
 | ✅ 联调工具 | [scripts/channel_drill.py](scripts/channel_drill.py) | 打一条真实短信/微信并跟踪到终态，用于真实渠道联调与上线验收 |
+| ✅ 部署验收 | [scripts/deploy_e2e.py](scripts/deploy_e2e.py) | 18 项真实签名端到端：建场景/模板/渠道/接入方 → 发送 → 幂等 → 清理，跑完不留脏数据 |
 
 ### 工程结构
 
@@ -43,7 +45,8 @@ message-center/
 │                             ctl.sh / systemd / nginx / init-db.sql
 └── scripts/
     ├── smoke_test.py         50 项验收回归（跑在 MOCK 上）
-    └── channel_drill.py      真实渠道联调探针（发一条、盯到底）
+    ├── channel_drill.py      真实渠道联调探针（发一条、盯到底）
+    └── deploy_e2e.py         部署后的真实签名端到端（建→发→幂等→清理）
 ```
 
 ---
