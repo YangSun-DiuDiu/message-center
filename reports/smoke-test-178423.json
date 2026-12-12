@@ -1,0 +1,371 @@
+{
+  "baseUrl": "http://127.0.0.1:8080",
+  "appKey": "smoke-app-178423",
+  "sceneRetry": "SMOKE_RETRY_178423",
+  "startedAt": "2026-12-12 11:04:13",
+  "total": 45,
+  "passed": 36,
+  "failed": 9,
+  "cases": [
+    {
+      "id": "A1",
+      "name": "管理员登录",
+      "expected": "code=0",
+      "actual": "0",
+      "pass": true,
+      "detail": "success"
+    },
+    {
+      "id": "A2",
+      "name": "创建接入方并一次性下发密钥",
+      "expected": "code=0 且有 appSecret",
+      "actual": "0/有密钥",
+      "pass": true,
+      "detail": "success"
+    },
+    {
+      "id": "A3",
+      "name": "创建渠道实例（MOCK成功）",
+      "expected": "code=0",
+      "actual": "0",
+      "pass": true,
+      "detail": "success"
+    },
+    {
+      "id": "A4",
+      "name": "创建渠道实例（MOCK可重试失败）",
+      "expected": "code=0",
+      "actual": "0",
+      "pass": true,
+      "detail": "success"
+    },
+    {
+      "id": "A5",
+      "name": "创建短信模板（草稿）",
+      "expected": "code=0",
+      "actual": "0",
+      "pass": true,
+      "detail": "success"
+    },
+    {
+      "id": "A6",
+      "name": "发布模板为 ACTIVE",
+      "expected": "code=0",
+      "actual": "0",
+      "pass": true,
+      "detail": "success"
+    },
+    {
+      "id": "A7",
+      "name": "创建重试场景",
+      "expected": "code=0",
+      "actual": "0",
+      "pass": true,
+      "detail": "success"
+    },
+    {
+      "id": "A8",
+      "name": "绑定主渠道（唯一 priority=1）",
+      "expected": "code=0",
+      "actual": "0",
+      "pass": true,
+      "detail": "success"
+    },
+    {
+      "id": "A9",
+      "name": "绑定失败渠道到重试场景",
+      "expected": "code=0",
+      "actual": "0",
+      "pass": true,
+      "detail": "success"
+    },
+    {
+      "id": "A10",
+      "name": "双主渠道被拒绝",
+      "expected": "400002",
+      "actual": "400002",
+      "pass": true,
+      "detail": "必须且只能有一个 priority=1 的主渠道，当前 2 个"
+    },
+    {
+      "id": "A11",
+      "name": "场景授权给接入方",
+      "expected": "code=0",
+      "actual": "0",
+      "pass": true,
+      "detail": "success"
+    },
+    {
+      "id": "B1",
+      "name": "签名正确的正常发送",
+      "expected": "code=0 且 messageId 非空",
+      "actual": "500001/无ID",
+      "pass": false,
+      "detail": "服务内部错误，请稍后用相同 bizId 重试（幂等保护已生效），requestId=9174919c74c240b8aa19a7fa391161f4"
+    },
+    {
+      "id": "B2",
+      "name": "同 bizId 重复提交幂等",
+      "expected": "code=0 且 message=duplicated",
+      "actual": "0/duplicated request, return original message",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "B3",
+      "name": "错误签名被拒绝",
+      "expected": "401001",
+      "actual": "401001",
+      "pass": true,
+      "detail": "签名不匹配，请核对签名算法与 accessSecret"
+    },
+    {
+      "id": "B4",
+      "name": "过期时间戳被拒绝",
+      "expected": "401003",
+      "actual": "401003",
+      "pass": true,
+      "detail": "时间戳超出容差窗口，请校准服务器时间（NTP）"
+    },
+    {
+      "id": "B5",
+      "name": "nonce 重放被拒绝",
+      "expected": "401004",
+      "actual": "401004",
+      "pass": true,
+      "detail": "nonce 重复，疑似重放请求"
+    },
+    {
+      "id": "B6",
+      "name": "不存在的 accessKey 被拒绝",
+      "expected": "401002",
+      "actual": "401002",
+      "pass": true,
+      "detail": "accessKey 不存在: not-exist-app"
+    },
+    {
+      "id": "B7",
+      "name": "body appKey 与签名头不一致被拒绝",
+      "expected": "401002",
+      "actual": "401002",
+      "pass": true,
+      "detail": "请求体 appKey 与签名头 X-MC-Access-Key 不一致"
+    },
+    {
+      "id": "B8",
+      "name": "未授权场景被拒绝",
+      "expected": "403001",
+      "actual": "403001",
+      "pass": true,
+      "detail": "场景 [TICKET_CREATED] 未授权给接入方 [smoke-app-178423]"
+    },
+    {
+      "id": "B9",
+      "name": "必填变量缺失被拒绝",
+      "expected": "400004",
+      "actual": "400004",
+      "pass": true,
+      "detail": "模板必填变量缺失: expireMinutes"
+    },
+    {
+      "id": "B10",
+      "name": "变量类型错误被拒绝",
+      "expected": "400005",
+      "actual": "400005",
+      "pass": true,
+      "detail": "变量 [expireMinutes] 期望类型 INT，实际值 [abc] 无法转换"
+    },
+    {
+      "id": "B11",
+      "name": "接收人格式非法被拒绝",
+      "expected": "400003",
+      "actual": "400003",
+      "pass": true,
+      "detail": "receiveValue 与 receiveType=MOBILE 不匹配，请检查格式"
+    },
+    {
+      "id": "B12",
+      "name": "黑名单命中被拒绝",
+      "expected": "403003",
+      "actual": "403003",
+      "pass": true,
+      "detail": "场景级黑名单命中: receiver=139****"
+    },
+    {
+      "id": "B13",
+      "name": "渲染预览返回正文",
+      "expected": "包含 835291",
+      "actual": "您的验证码为 835291，5 分钟内有效，请勿泄露。",
+      "pass": true,
+      "detail": "success"
+    },
+    {
+      "id": "B14",
+      "name": "越权查询他人消息被拒绝",
+      "expected": "404002",
+      "actual": "404002",
+      "pass": true,
+      "detail": "消息不存在: None"
+    },
+    {
+      "id": "C1",
+      "name": "查询消息详情与尝试明细",
+      "expected": "-",
+      "actual": "跳过",
+      "pass": false,
+      "detail": ""
+    },
+    {
+      "id": "C2",
+      "name": "异步模式受理",
+      "expected": "code=0",
+      "actual": "0",
+      "pass": true,
+      "detail": "accepted"
+    },
+    {
+      "id": "C3",
+      "name": "异步消息最终进入终态",
+      "expected": "SUCCESS",
+      "actual": "ACCEPTED",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "C4",
+      "name": "首次投递失败进入可重试态",
+      "expected": "FAILED_RETRYABLE",
+      "actual": null,
+      "pass": false,
+      "detail": "服务内部错误，请稍后用相同 bizId 重试（幂等保护已生效），requestId=a159a5047ba84a8aab2f48a053847aad"
+    },
+    {
+      "id": "C5",
+      "name": "重试耗尽进入死信",
+      "expected": "DEAD_LETTER",
+      "actual": null,
+      "pass": false,
+      "detail": "重试阶梯 [1]s + maxRetry=1"
+    },
+    {
+      "id": "C6",
+      "name": "管理端死信列表",
+      "expected": "total>=1",
+      "actual": 0,
+      "pass": false,
+      "detail": "success"
+    },
+    {
+      "id": "C7",
+      "name": "死信人工重投",
+      "expected": "-",
+      "actual": "跳过",
+      "pass": false,
+      "detail": ""
+    },
+    {
+      "id": "C8",
+      "name": "可重试态消息可取消",
+      "expected": "-",
+      "actual": "跳过",
+      "pass": false,
+      "detail": ""
+    },
+    {
+      "id": "D1",
+      "name": "模板静态校验通过",
+      "expected": "passed=true",
+      "actual": true,
+      "pass": true,
+      "detail": "[]"
+    },
+    {
+      "id": "D2",
+      "name": "同场景同渠道仅一个 ACTIVE",
+      "expected": "1",
+      "actual": 1,
+      "pass": true,
+      "detail": "版本: 3,2,1"
+    },
+    {
+      "id": "D3",
+      "name": "渠道凭证加密与掩码",
+      "expected": "******",
+      "actual": "******",
+      "pass": true,
+      "detail": "返回明文或密文都算失败"
+    },
+    {
+      "id": "D4",
+      "name": "全局 MOCK 需二次确认",
+      "expected": "needConfirm=true",
+      "actual": true,
+      "pass": true,
+      "detail": "开启后全平台所有消息将不再真实投递（只写日志），生产环境请仅在演练时开启"
+    },
+    {
+      "id": "D5",
+      "name": "二次确认后全局 MOCK 生效",
+      "expected": "code=0 且 needConfirm=false",
+      "actual": "0/False",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "D6",
+      "name": "全局 MOCK 期间消息标记为 MOCK",
+      "expected": "mock=true",
+      "actual": null,
+      "pass": false,
+      "detail": "服务内部错误，请稍后用相同 bizId 重试（幂等保护已生效），requestId=be2fdef4fc7648a48fa9add288790397"
+    },
+    {
+      "id": "D7",
+      "name": "全局 MOCK 已还原",
+      "expected": "false",
+      "actual": "false",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "D8",
+      "name": "接入方详情不泄露密钥",
+      "expected": "无 appSecret 字段",
+      "actual": "无",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "D9",
+      "name": "管理操作写入审计日志",
+      "expected": "total>=1",
+      "actual": 10,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "D10",
+      "name": "后台概览返回配置面与发送面",
+      "expected": "含 config/send24h/channels",
+      "actual": "config,send24h,pending,channels",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "D11",
+      "name": "Prometheus 指标暴露",
+      "expected": "含 mc_ 前缀指标",
+      "actual": "无",
+      "pass": false,
+      "detail": ""
+    },
+    {
+      "id": "D12",
+      "name": "接入方 QPS 限流生效",
+      "expected": "至少一次 429001",
+      "actual": "500001,429001",
+      "pass": true,
+      "detail": "APP [smoke-app-178423] 超过 QPS 上限 1"
+    }
+  ]
+}
