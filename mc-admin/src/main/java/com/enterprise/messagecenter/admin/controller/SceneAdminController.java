@@ -237,7 +237,25 @@ public class SceneAdminController {
                                                              @RequestBody ChannelBindRequest request) {
         Scene scene = requireScene(sceneCode);
         if (request.getChannels() == null || request.getChannels().isEmpty()) {
-            throw new BizException(ErrorCode.PARAM_MISSING, "channels 不能为空，至少需要一个主渠道");
+            // 空列表 = 解绑该场景下全部渠道。
+            //
+            // 为什么需要这个分支：渠道实例删除要求「先解绑」，场景删除要求「先解绑」，
+            // 而绑定只能整体覆盖且原实现要求至少一个主渠道——于是「只剩一个渠道的场景」
+            // 和「被唯一绑定的实例」互相卡死，任何一方都删不掉，只能改库。
+            // 解绑后场景不可发（发送返回 404003），这是下线流程中的正常中间状态，
+            // 所以用 confirm=true 做二次确认，避免误传空数组把线上配置清空。
+            if (!Boolean.TRUE.equals(request.getConfirm())) {
+                throw new BizException(ErrorCode.PARAM_MISSING,
+                        "channels 为空表示解绑该场景下的全部渠道，解绑后该场景将不可发送；"
+                                + "确认请传 confirm=true");
+            }
+            sceneChannelMapper.delete(new LambdaQueryWrapper<SceneChannel>()
+                    .eq(SceneChannel::getSceneCode, sceneCode));
+            scene.setAllowFallback(0);
+            sceneMapper.updateById(scene);
+            evictBus.publish("scene", sceneCode);
+            auditService.record("SCENE", "UNBIND_ALL_CHANNELS", sceneCode, null);
+            return listChannels(sceneCode);
         }
 
         long primaryCount = request.getChannels().stream()
@@ -431,6 +449,16 @@ public class SceneAdminController {
     public static class ChannelBindRequest {
         private List<ChannelBindingRequest> channels;
         private Boolean allowFallback;
+        /** 仅当 channels 为空时使用：确认解绑全部渠道 */
+        private Boolean confirm;
+
+        public Boolean getConfirm() {
+            return confirm;
+        }
+
+        public void setConfirm(Boolean confirm) {
+            this.confirm = confirm;
+        }
 
         public List<ChannelBindingRequest> getChannels() {
             return channels;
