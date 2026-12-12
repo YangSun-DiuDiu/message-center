@@ -1,0 +1,46 @@
+# ---------- Java / Maven ----------
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.log
+hs_err_pid*
+replay_pid*
+
+# Maven wrapper 下载缓存
+.mvn/wrapper/maven-wrapper.jar
+
+# ---------- IDE ----------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+*.swp
+*~
+
+# ---------- 运行时产物 ----------
+logs/
+run/
+*.pid
+*.hprof
+dump.rdb
+
+# ---------- 本地配置与密钥（严禁入库） ----------
+deploy/message-center.env
+application-local.yml
+application-local.yaml
+application-local.properties
+*-secret.yml
+*.pem
+*.p12
+*.jks
+
+# ---------- OS ----------
+.DS_Store
+Thumbs.db
+desktop.ini
