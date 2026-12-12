@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =====================================================================
 #  启动 / 停止 / 重启 / 状态 / 健康检查
-#  用法：./ctl.sh {start|stop|restart|status|health|logs}
+#  用法：./ctl.sh {start|stop|restart|status|health|logs|preflight|verify}
 #  在 systemd 管理的主机上等价于 systemctl 的薄封装，但会额外做前置校验。
 # =====================================================================
 set -uo pipefail
@@ -77,10 +77,13 @@ do_health() {
 
 case "${1:-}" in
   start)   do_start ;;
+  # 委托给随包落地的独立脚本，避免两份自检逻辑各写一遍、日后改漏一处
+  preflight) exec "$APP_DIR/deploy/preflight.sh" "${@:2}" ;;
+  verify)    exec "$APP_DIR/deploy/verify.sh" "${@:2}" ;;
   stop)    do_stop ;;
   restart) do_stop; sleep 2; do_start ;;
   status)  do_status ;;
   health)  do_health ;;
   logs)    journalctl -u "${APP_NAME}" -n "${2:-200}" --no-pager ;;
-  *) echo "用法: $0 {start|stop|restart|status|health|logs [行数]}"; exit 1 ;;
+  *) echo "用法: $0 {start|stop|restart|status|health|logs [行数]|preflight|verify}"; exit 1 ;;
 esac
