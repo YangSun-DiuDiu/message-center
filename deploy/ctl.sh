@@ -29,8 +29,10 @@ preflight() {
     || die "MC_DB_PASSWORD 未配置"
 
   # 时钟偏差会让所有签名请求 401003，启动前先看一眼
+  # 不用 `timedatectl | grep -q`：pipefail 下 grep 提前退出会让管道变成 141
   if command -v timedatectl >/dev/null 2>&1; then
-    timedatectl | grep -q "System clock synchronized: yes" \
+    TD_OUT=$(timedatectl 2>/dev/null) || TD_OUT=""
+    [[ "$TD_OUT" == *"System clock synchronized: yes"* ]] \
       || warn "系统时钟未同步（NTP），签名时间戳容差 300s，请尽快校准"
   fi
 }

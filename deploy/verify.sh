@@ -64,7 +64,14 @@ load_env() {
 # A. 进程与 HTTP
 # ---------------------------------------------------------------------
 check_service() {
-    if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files 2>/dev/null | grep -q '^message-center.service'; then
+    # 注意：不能写成 `systemctl list-unit-files | grep -q ...`。
+    # 脚本开了 pipefail，grep -q 命中后会立即关闭管道，systemctl 收到 SIGPIPE
+    # 以 141 退出，整个管道被判为失败——于是「明明装了单元」被误报成「未安装」。
+    local units=""
+    if command -v systemctl >/dev/null 2>&1; then
+        units=$(systemctl list-unit-files 2>/dev/null) || units=""
+    fi
+    if [[ "$units" == *"message-center.service"* ]]; then
         local state
         state=$(systemctl is-active message-center 2>/dev/null)
         if [[ "$state" == "active" ]]; then

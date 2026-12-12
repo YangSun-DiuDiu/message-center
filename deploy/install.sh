@@ -69,7 +69,9 @@ apt-get install -y -qq curl ca-certificates tzdata openssl iproute2 >/dev/null
 timedatectl set-timezone Asia/Shanghai 2>/dev/null || warn "时区设置失败，请手工检查（retry_at 与签名时间戳都依赖它）"
 
 if [[ $WITH_LOCAL_DB -eq 1 ]]; then
-  if ! dpkg -l 2>/dev/null | grep -q mysql-server; then
+  # 同 verify.sh：pipefail 下 `dpkg -l | grep -q` 会因 SIGPIPE(141) 误判为「未安装」
+  PKG_LIST=$(dpkg -l 2>/dev/null) || PKG_LIST=""
+  if [[ "$PKG_LIST" != *mysql-server* ]]; then
     log "安装 mysql-server 与 redis-server（仅测试/单机部署建议）"
     apt-get install -y -qq mysql-server redis-server mysql-client
     # 单机部署时把 Redis 策略调成不会驱逐去重键的模式
@@ -120,6 +122,13 @@ done
 if [[ -f "${PROJECT_ROOT}/scripts/channel_drill.py" ]]; then
   install -d -o "$APP_USER" -g "$APP_USER" -m 755 "$APP_DIR/scripts"
   install -o "$APP_USER" -g "$APP_USER" -m 755 "${PROJECT_ROOT}/scripts/channel_drill.py" "$APP_DIR/scripts/"
+  [[ -f "${PROJECT_ROOT}/scripts/deploy_e2e.py" ]] \
+    && install -o "$APP_USER" -g "$APP_USER" -m 755 "${PROJECT_ROOT}/scripts/deploy_e2e.py" "$APP_DIR/scripts/"
+fi
+# 部署文档随包落地：systemd 单元的 Documentation= 指向这里
+if [[ -f "${PROJECT_ROOT}/docs/07-部署方案.md" ]]; then
+  install -d -o "$APP_USER" -g "$APP_USER" -m 755 "$APP_DIR/docs"
+  install -o "$APP_USER" -g "$APP_USER" -m 644 "${PROJECT_ROOT}/docs/07-部署方案.md" "$APP_DIR/docs/"
 fi
 
 # ---------------------------------------------------------------------

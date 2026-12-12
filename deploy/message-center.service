@@ -1,9 +1,16 @@
 [Unit]
 Description=Enterprise Message Center
-Documentation=file:/opt/message-center/docs/07-部署方案.md
+# 必须是 file:/// 三个斜杠：写成 file:/path 会被 systemd 判为 Invalid URL 后静默忽略
+Documentation=file:///opt/message-center/docs/07-部署方案.md
 After=network-online.target
 Wants=network-online.target
 # 数据库与 Redis 通常在独立主机；这里不写 Requires，避免 DB 短暂抖动导致应用被 systemd 杀掉重启
+
+# 重启频率限制属于 [Unit]，写在 [Service] 里 systemd 会报
+# "Unknown key name 'StartLimitIntervalSec' in section 'Service'" 并直接忽略，
+# 结果是 RestartSec=10 + 无频率限制 = 起不来就无限重启。
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -24,8 +31,7 @@ TimeoutStopSec=45
 
 Restart=on-failure
 RestartSec=10
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# 频率限制见 [Unit] 段的 StartLimitIntervalSec / StartLimitBurst
 
 # 安全加固
 NoNewPrivileges=true
