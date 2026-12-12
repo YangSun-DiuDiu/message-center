@@ -3,22 +3,30 @@
 ## 这是什么
 
 企业消息发送平台（后端 + 管理端 API，无前端）。9 个 Maven 模块，Spring Boot 3.2.5 / JDK 17 目标，
-MyBatis-Plus + MySQL 8 + Redis。业务系统通过 accessKey/accessSecret 签名调用，平台负责受理、
-渲染、渠道路由、发送、重试、死信、回调与审计。
+MyBatis-Plus + MySQL 8 + Redis。**单租户、无凭证接入**（2026-12-12 起，仅全局 IP 白名单把关），
+平台负责受理、渲染、渠道路由、发送、重试、死信、回调与审计。
 
 ## 代码仓库与工作目录（2026-12-12 起以此为准）
 
 | 项目 | 值 |
 |---|---|
 | **权威工作目录** | **`E:\gitee\message-center`** —— 唯一正式副本，含完整提交历史 |
-| Git 仓库 | 独立仓库，分支 `main`，212 个已跟踪文件，HEAD `aeb204a` |
-| 远端 | `https://github.com/YangSun-DiuDiu/message-center.git`（**从未 push/fetch，本地无 origin/main**） |
+| Git 仓库 | 独立仓库，分支 `main` **已跟踪 origin/main**，209 个已跟踪文件，HEAD `15dd7df` |
+| 远端 | `https://github.com/YangSun-DiuDiu/message-center.git`（2026-12-12 20:2x 首次推送成功） |
 | 项目上下文 | 本文件与 `.workbuddy/memory/YYYY-MM-DD.md`，均已纳入版本库 |
 | 凭据本地副本 | `.workbuddy/memory/deploy-secrets.local.md`（已 gitignore，**严禁入库**） |
 | 已废弃副本 | `C:\Users\Administrator\WorkBuddy\cupc-zs19sad0w0000\message-center 2`（瘦副本，无 `.git`，内容为 E 盘子集） |
 
 注意：`C:\Users\Administrator\.git` 存在一个家目录级 Git 仓库（被误 init），在该目录下执行
 `git add -A` 会把整个用户主目录纳入版本控制。**任何 git 操作都要在 `E:\gitee\message-center` 内显式执行。**
+
+推送相关（2026-12-12 首次推送踩到的）：
+- 认证走 Windows 凭据管理器（`credential.helper=manager`，账号 `4742224`），GCM 已有缓存凭据，
+  非交互下带 `GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never` 即可推送。**仓库未配 user.email，
+  已用仓库级 `user.email=4742224@qq.com` 补齐（与历史提交作者一致）。**
+- 远端原有 GitHub 自动生成的 `Initial commit`（仅 1 行 README），与本地历史不相干；
+  用 `git merge --allow-unrelated-histories` 合入、README 冲突取本地版本（`--ours`）。
+  **不要用 force push 覆盖远端历史。**
 
 ## 生产部署（2026-12-12 16:24 完成 · 内网主机）
 
