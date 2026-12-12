@@ -1,0 +1,176 @@
+# =====================================================================
+#  企业消息中心 - 公共配置
+#  环境差异放在 application-{profile}.yml；本文件只放与环境无关的稳定项
+# =====================================================================
+server:
+  port: 8080
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 200
+      min-spare: 20
+    accept-count: 200
+    max-connections: 8192
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+  # 反向代理场景下取真实客户端 IP（签名白名单、审计需要）
+  forward-headers-strategy: native
+
+spring:
+  application:
+    name: message-center
+  profiles:
+    active: dev
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  jackson:
+    default-property-inclusion: non_null
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
+    serialization:
+      write-dates-as-timestamps: false
+    deserialization:
+      fail-on-unknown-properties: false
+  mvc:
+    throw-exception-if-no-handler-found: false
+  web:
+    resources:
+      add-mappings: false
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: mc-hikari
+      minimum-idle: 5
+      maximum-pool-size: 20
+      connection-timeout: 3000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      # 连接有效性检测：网络抖动后不至于拿出坏连接去发消息
+      validation-timeout: 2000
+      keepalive-time: 60000
+  data:
+    redis:
+      timeout: 3000ms
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 2
+          max-wait: 2000ms
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    # 生产环境置为 org.apache.ibatis.logging.nologging.NoLoggingImpl
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+    default-statement-timeout: 10
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+      table-underline: true
+      # 逻辑删除未启用：t_app.deleted 仅作历史留痕，删除走物理删除（appKey 不复用由 uk_app_key 保证）
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+  mapper-locations: classpath*:/mapper/**/*.xml
+
+management:
+  endpoints:
+    web:
+      base-path: /actuator
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      # 不暴露数据库/Redis 细节，但仍需可用于存活探针
+      show-details: when-authorized
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+      instance: ${mc.instance-id:mc-1}
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+
+springdoc:
+  api-docs:
+    # 业务 API 与 管理 API 分两组，见 mc-api / mc-admin 的 OpenAPI 配置
+    enabled: true
+  swagger-ui:
+    path: /doc.html
+    tags-sorter: alpha
+    operations-sorter: alpha
+
+logging:
+  level:
+    root: INFO
+    com.enterprise.messagecenter: INFO
+    # 需要看 SQL 时临时打开这一行
+    com.enterprise.messagecenter.domain.mapper: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{requestId}] %logger{36} - %msg%n"
+
+# =====================================================================
+#  平台自身配置
+# =====================================================================
+mc:
+  # 实例标识：写入 t_message.worker_id，多实例部署时必须各不相同
+  instance-id: ${MC_INSTANCE_ID:mc-1}
+
+  # AES-256 主密钥（Base64 编码 32 字节）。生产必须用环境变量注入，绝不写进配置文件
+  # 生成方式：openssl rand -base64 32
+  master-key: ${MC_MASTER_KEY:}
+
+  snowflake:
+    # 多实例部署时 worker-id 必须唯一（0~31），否则会出现重复 messageId
+    worker-id: ${MC_WORKER_ID:1}
+    datacenter-id: ${MC_DATACENTER_ID:1}
+
+  dispatch:
+    core-size: 16
+    max-size: 32
+    queue-capacity: 2000
+    scan-batch: 200
+    scan-interval-ms: 10000
+    # ACCEPTED 超过 30s 未被消费则视为"入队丢失"，由调度补偿
+    accepted-delay-sec: 30
+    # SENDING 超过 60s 视为进程崩溃导致卡死
+    stuck-timeout-sec: 60
+    sync-timeout-ms: 10000
+
+  retry:
+    default-ladder: [60, 300, 900]
+    max-retry: 3
+
+  signature:
+    # 签名时间戳容差。太小会因时钟漂移误拒，太大会放大重放窗口
+    timestamp-window-sec: 300
+    nonce-ttl-sec: 300
+
+  callback:
+    retry-ladder: [30, 120, 600]
+    connect-timeout-ms: 3000
+    read-timeout-ms: 5000
+    scan-interval-ms: 10000
+    batch-size: 50
+
+  security:
+    # 生产必须 false：允许回调内网地址 = 给 SSRF 开门
+    callback-allow-private-ip: false
+    callback-domain-whitelist: []
+
+  debug:
+    # 暴露 /api/v1/debug/sign-check，生产必须 false
+    sign-check-enabled: false
+
+  admin:
+    # 留空则由 master-key 派生；独立部署管理端时建议单独配置
+    jwt-secret: ${MC_ADMIN_JWT_SECRET:}
+    token-ttl-hours: 8
+    login-fail-limit: 5
+    login-lock-minutes: 15

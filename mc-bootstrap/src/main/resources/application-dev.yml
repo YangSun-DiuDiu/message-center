@@ -1,0 +1,33 @@
+# =====================================================================
+#  开发环境：本地 MySQL + Redis，自动建表与初始化数据
+# =====================================================================
+spring:
+  datasource:
+    url: jdbc:mysql://${MC_DB_HOST:127.0.0.1}:${MC_DB_PORT:3306}/${MC_DB_NAME:message_center}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true
+    username: ${MC_DB_USER:root}
+    password: ${MC_DB_PASSWORD:root}
+  data:
+    redis:
+      host: ${MC_REDIS_HOST:127.0.0.1}
+      port: ${MC_REDIS_PORT:6379}
+      password: ${MC_REDIS_PASSWORD:}
+      database: ${MC_REDIS_DB:0}
+  sql:
+    init:
+      # 开发环境自动建表 + 灌初始数据（脚本均为幂等写法，重复启动无副作用）
+      mode: always
+      schema-locations: classpath:db/schema.sql
+      data-locations: classpath:db/data.sql
+      continue-on-error: false
+      encoding: UTF-8
+
+mc:
+  # 开发环境允许宽松一点，便于本地用 MOCK 演练
+  debug:
+    sign-check-enabled: true
+  security:
+    callback-allow-private-ip: true
+
+logging:
+  level:
+    com.enterprise.messagecenter: DEBUG

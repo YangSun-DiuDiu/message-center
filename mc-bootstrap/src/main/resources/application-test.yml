@@ -1,0 +1,31 @@
+# =====================================================================
+#  测试/预发环境：真实 MySQL + Redis，不自动建表（由发布流程执行 db/schema.sql）
+# =====================================================================
+spring:
+  datasource:
+    url: jdbc:mysql://${MC_DB_HOST}:${MC_DB_PORT:3306}/${MC_DB_NAME:message_center}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true
+    username: ${MC_DB_USER}
+    password: ${MC_DB_PASSWORD}
+    hikari:
+      minimum-idle: 5
+      maximum-pool-size: 20
+  data:
+    redis:
+      host: ${MC_REDIS_HOST}
+      port: ${MC_REDIS_PORT:6379}
+      password: ${MC_REDIS_PASSWORD:}
+      database: ${MC_REDIS_DB:0}
+  sql:
+    init:
+      mode: never
+
+mc:
+  debug:
+    sign-check-enabled: false
+  security:
+    # 测试环境若需要回调到内网联调服务，用环境变量显式打开
+    callback-allow-private-ip: ${MC_CALLBACK_ALLOW_PRIVATE_IP:false}
+
+logging:
+  level:
+    com.enterprise.messagecenter: INFO
