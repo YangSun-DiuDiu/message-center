@@ -1,0 +1,47 @@
+[Unit]
+Description=Enterprise Message Center
+Documentation=file:/opt/message-center/docs/07-部署方案.md
+After=network-online.target
+Wants=network-online.target
+# 数据库与 Redis 通常在独立主机；这里不写 Requires，避免 DB 短暂抖动导致应用被 systemd 杀掉重启
+
+[Service]
+Type=simple
+User=messagecenter
+Group=messagecenter
+WorkingDirectory=/opt/message-center
+
+EnvironmentFile=/etc/message-center/message-center.env
+Environment="SPRING_PROFILES_ACTIVE=prod"
+Environment="JAVA_OPTS=-server -Xms2g -Xmx2g -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/opt/message-center/logs"
+
+ExecStart=/usr/bin/java $JAVA_OPTS -jar /opt/message-center/message-center.jar
+
+# 优雅停机：应用配置了 spring.lifecycle.timeout-per-shutdown-phase=30s，
+# 发送线程池会等待在途任务完成（awaitTerminationSeconds=20），故给 45s 余量
+KillSignal=SIGTERM
+TimeoutStopSec=45
+
+Restart=on-failure
+RestartSec=10
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+# 安全加固
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/message-center/logs
+RestrictSUIDSGID=true
+LockPersonality=true
+
+# 文件句柄：高并发下默认 1024 不够
+LimitNOFILE=65535
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=message-center
+
+[Install]
+WantedBy=multi-user.target
