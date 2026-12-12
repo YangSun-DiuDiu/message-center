@@ -28,17 +28,19 @@ MyBatis-Plus + MySQL 8 + Redis。**单租户、无凭证接入**（2026-12-12 �
   用 `git merge --allow-unrelated-histories` 合入、README 冲突取本地版本（`--ours`）。
   **不要用 force push 覆盖远端历史。**
 
-## 生产部署（2026-12-12 16:24 完成 · 内网主机）
+## 生产部署（2026-12-12 16:24 首次 · 20:24 升级为单租户版）
 
 | 项目 | 值 |
 |---|---|
+| **当前运行版本** | **`main@14ce66e`**（单租户版，20:24 上线，启动 7.19s，RSS 645 MB） |
 | 主机 | **`192.168.1.55`**（主机名 `unicom`，内网；SSH 22 / MySQL 3306 / Redis 6379 可达） |
-| 规格 | 8 vCPU / 15.9 GiB 内存（部署后可用 12.6 GiB）/ 28 GB 磁盘（剩 7.6 G，71% 已用） |
+| 规格 | 8 vCPU / 15.9 GiB 内存（部署后可用 12.6 GiB）/ 28 GB 磁盘（剩 7.7 G，71% 已用） |
 | 操作系统 | **Ubuntu 20.04.6 LTS (Focal)**，内核 5.4.0-216 —— ⚠️ 低于设计要求的 22.04+ |
 | **业务部署目录** | **`/opt/message-center`** |
 | 配置目录 | `/etc/message-center/message-center.env`（root:messagecenter，640） |
 | 日志目录 | `/opt/message-center/logs/message-center.log`（另有 journalctl -u message-center） |
 | 程序入口 | `/opt/message-center/message-center.jar`（systemd 单元 `message-center.service`） |
+| 备份位置 | `/root/message-center.jar.bak-20261212-2024`、`/root/message_center-20261212-2024.sql.gz` |
 | 运维脚本 | `/opt/message-center/deploy/{preflight,db-init,verify,ctl}.sh` |
 | 联调脚本 | `/opt/message-center/scripts/{channel_drill,deploy_e2e}.py` |
 | **监听端口** | **8091**（8080=nams-server、8081=nams-gateway、8082/8090 均被占用） |
@@ -47,6 +49,10 @@ MyBatis-Plus + MySQL 8 + Redis。**单租户、无凭证接入**（2026-12-12 �
 | Redis | 本机 **5.0.7**，db 0，无密码，`maxmemory=0` + `noeviction`，键前缀 `mc:` |
 | JDK | OpenJDK 21.0.7（jar 为 17 target） |
 | nginx | 已跑在 80，`sites-enabled` 只有 `apihub.conf`；**未为 message-center 增加反代** |
+
+**上线后仍缺的两项配置**（接入真实业务前必须补，写进 env 后 restart）：
+`mc.security.ip-whitelist` 为空 = 任何能连 8091 的机器可调用；`mc.callback.signing-secret`
+为空 = 回调不带签名头。当前业务未接入（`t_message`=0），属可接受临时状态。
 
 > 上一台生产机 `115.159.194.149`（腾讯云 Ubuntu 24.04，端口 8081）已停用，
 > 其部署过程与修复记录保留在 `docs/10-部署记录.md` §1~§5，本节起以 192.168.1.55 为准。
@@ -84,7 +90,32 @@ journalctl -u message-center -f
 /opt/message-center/deploy/verify.sh          # 自动按 env 里的端口探测
 mysql -uroot message_center                   # OS root 走 auth_socket，仅 unix socket 有效
 mysql -uroot -h localhost ...                 # db-init.sh 必须带 -h localhost 才走 socket
+
+# 端到端验收：必须在服务器本地跑，且必须显式指定 8091
+set -a; . /etc/message-center/message-center.env; set +a
+cd /opt/message-center && MC_BASE_URL=http://127.0.0.1:8091 python3 scripts/deploy_e2e.py
+# ⚠️ deploy_e2e.py 的默认端口是 8081，不指定 MC_BASE_URL 会连不上而误判故障
 ```
+
+### 从本机操作服务器（本地没有 sshpass / paramiko）
+
+`pip install paramiko` 在本机装不上（超时）。可用 OpenSSH 10.3 的 askpass 强制模式：
+
+```bash
+cat > /tmp/mc-askpass.sh <<'EOF'
+#!/bin/sh
+printf '%s\n' "$MC_SSH_PASS"
+EOF
+chmod +x /tmp/mc-askpass.sh
+export MC_SSH_PASS=$(awk -F'`' '$2=="root"{print $4}' .workbuddy/memory/deploy-secrets.local.md)
+export SSH_ASKPASS=/tmp/mc-askpass.sh SSH_ASKPASS_REQUIRE=force DISPLAY=:0
+ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@192.168.1.55 '命令'
+scp -o PreferredAuthentications=password -o PubkeyAuthentication=no 本地文件 root@192.168.1.55:/tmp/
+```
+
+密码从凭据文件读进环境变量，askpass 脚本本身不含明文。**不要把明文写进命令行或脚本。**
+远程 MySQL 也可从本机直连：`sadmin@%` 允许远程，
+`mysql -h 192.168.1.55 -u sadmin -p'口令' -N -B -e "..."`（`-N -B` + `grep -a` 才能正常看中文输出）。
 
 ### 口令存放
 
