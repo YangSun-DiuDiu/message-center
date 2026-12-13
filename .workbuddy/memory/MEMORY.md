@@ -20,10 +20,14 @@
 > - 单渠道场景的 `receiveType` 必须与渠道能力匹配（`ALIYUN_SMS` 只吃 `MOBILE`、
 >   `WECHAT_MP` 只吃 `OPENID`），传错会被 `SceneRouter` 以 **400002**
 >   「所有渠道均不支持接收人类型 X」拒掉。
-> - **平台不会拦违反本条约定的配置，必须人工遵守。** 库层只有
->   `uk_scene_primary(scene_code, primary_flag)` 保证「单场景单主渠道」
->   （`primary_flag` 是生成列 = `priority=1 且 status=1`），priority≥2 的备用绑定是允许存在的；
->   `SceneRouter` 也只做「能力匹配顺延」，不是失败回退。
+> - **现在库层已能物理拦截**（2026-12-13 09:1x 起）：`t_scene_channel` 新增生成列
+>   `active_flag = IF(status=1,1,NULL)` + 唯一索引 `uk_scene_active(scene_code, active_flag)`，
+>   同一场景只允许一条启用绑定。违规提交报 `Duplicate entry` → 被全局异常处理器映射为
+>   **400002「存在唯一约束冲突…」**，文案**不会**提示「一场景只能绑一个渠道」，别误判成并发问题。
+>   `status=0` 的停用绑定不受限（`active_flag` 为 NULL，NULL 间不冲突）。
+>   旧的 `uk_scene_primary(scene_code, primary_flag)` 仍保留，只保证单主渠道，不足以拦住备用绑定。
+> - 业务校验仍在前：场景在该渠道下无 ACTIVE 模板时先报 **404001**，到不了库层约束。
+> - `SceneRouter` 仍按 priority 升序做「能力匹配顺延」，代码层面不认这条约定，靠库约束兜底。
 > - 已存在的多绑定一律视为**待整改的违规配置**，新增/调整场景时不得以此为先例。
 > - `PUT .../channels` 是**整体覆盖**，改绑定时必须带全量目标列表，漏写会把已有绑定清掉。
 
@@ -218,6 +222,9 @@ scp -o PreferredAuthentications=password -o PubkeyAuthentication=no 本地文件
   3. **平台不生成 openid**，须业务侧经网页授权/消息回调获取 —— 刻意不承担
   当前阻塞：出口 IP `123.152.163.201` 未进公众号白名单（`40164`），故**尚未真实送达过一条**；
   加白名单前 OPENID 调用会记 `AUTH_ERROR` 终态且不自动重试。
+  **当前绑定状态**（2026-12-13 09:1x 整改后）：`OPS_ALERT_TRIGGERED` **只绑 `aliyun_sms_prod`**，
+  微信绑定已删除；微信模板 `id=10` 保留为 ACTIVE 但**无渠道绑定**（孤立留档，不参与发送）。
+  将来真要发微信须新建场景并在该场景重建模板（模板不能跨场景搬）。
 - **`/preview` 不是校验器**：不跑必填、不跑 `strictVariables`、不跑类型转换，`code=0` 只代表能渲染。
   同理 `/test` 端点不读模板 `extJson`，验证不了 `fieldMapping`/`url`。
 - **短信模板 `strict_variables=1`、微信模板 `0`**：一份"并集变量"在 preview 两边都过，真实发送时
