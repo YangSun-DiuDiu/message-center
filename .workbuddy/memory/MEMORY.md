@@ -9,6 +9,23 @@
 > - 先查同类开源项目的实现（GitHub 检索 / 读源码），比较几种思路的取舍，再决定怎么做。
 > - 借鉴的是**经过验证的设计**，不是照抄。说明为什么采用或改造了某个方案。
 > - 本项目已有约定优先于外部方案：外部设计与本仓库既有实践冲突时，先说明冲突点再取舍。
+>
+> **2. 一个场景只绑定一种渠道 —— 要么微信，要么短信，绝不允许同一场景挂多渠道。**
+>
+> 执行要求：
+> - 配置时 `PUT /admin/v1/scenes/{sceneCode}/channels` 的 `channels` 数组**只放一个元素**，
+>   `priority=1`、`fallbackEnabled=false`。多放一个即使 priority≥2 也违反本条。
+> - 同一业务事件要同时发短信和微信，**必须拆成两个场景**（如 `OPS_ALERT_TRIGGERED` 与
+>   `OPS_ALERT_TRIGGERED_WX`），由业务方按渠道选场景；**不得靠 priority 在同一场景里扇出**。
+> - 单渠道场景的 `receiveType` 必须与渠道能力匹配（`ALIYUN_SMS` 只吃 `MOBILE`、
+>   `WECHAT_MP` 只吃 `OPENID`），传错会被 `SceneRouter` 以 **400002**
+>   「所有渠道均不支持接收人类型 X」拒掉。
+> - **平台不会拦违反本条约定的配置，必须人工遵守。** 库层只有
+>   `uk_scene_primary(scene_code, primary_flag)` 保证「单场景单主渠道」
+>   （`primary_flag` 是生成列 = `priority=1 且 status=1`），priority≥2 的备用绑定是允许存在的；
+>   `SceneRouter` 也只做「能力匹配顺延」，不是失败回退。
+> - 已存在的多绑定一律视为**待整改的违规配置**，新增/调整场景时不得以此为先例。
+> - `PUT .../channels` 是**整体覆盖**，改绑定时必须带全量目标列表，漏写会把已有绑定清掉。
 
 ## 这是什么
 
@@ -193,7 +210,9 @@ scp -o PreferredAuthentications=password -o PubkeyAuthentication=no 本地文件
   发送时签名优先取模板 `signName`，回退实例 `config.signName`，两处皆空则报错。
 - 微信公众号渠道（`docs/13`）：实例 `wechat_mp_prod`，`appSecret` 加密、`appId` 明文（同上规律）。
   三个必须记住的点：
-  1. **路由按 `receiveType` 选渠道**（不是 priority 抢占）：MOBILE→短信、OPENID→微信，同一场景可共存
+  1. **路由按 `receiveType` 选渠道**（不是 priority 抢占）：MOBILE→短信、OPENID→微信。
+     代码层面同一场景可以同时挂两条绑定，但**按强制准则 2，配置时只允许一个渠道** ——
+     要双通道就拆两个场景。`SceneRouter` 的顺延只是「主渠道不支持该接收人类型」的能力匹配。
   2. **微信模板的 `content` 不发送**，只做平台渲染/审计；实际下发 `data` 键值对，
      key 是 `thing2` 这类**不带 `.DATA`** 的名字，值为 `{"value":…}`，映射靠模板 `extJson.fieldMapping`
   3. **平台不生成 openid**，须业务侧经网页授权/消息回调获取 —— 刻意不承担
@@ -202,4 +221,5 @@ scp -o PreferredAuthentications=password -o PubkeyAuthentication=no 本地文件
 - **`/preview` 不是校验器**：不跑必填、不跑 `strictVariables`、不跑类型转换，`code=0` 只代表能渲染。
   同理 `/test` 端点不读模板 `extJson`，验证不了 `fieldMapping`/`url`。
 - **短信模板 `strict_variables=1`、微信模板 `0`**：一份"并集变量"在 preview 两边都过，真实发送时
-  短信侧多余变量报 **400006**。要么按 `receiveType` 分别传参，要么把短信模板改 strict=false（需新起版本）。
+  短信侧多余变量报 **400006**。按强制准则 2 拆场景后可自然规避（每个场景只有一个渠道），
+  但把同一份变量原样投给两个场景仍会踩到，要么按场景传参，要么把短信模板改 strict=false（需新起版本）。
