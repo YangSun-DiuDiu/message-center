@@ -191,3 +191,15 @@ scp -o PreferredAuthentications=password -o PubkeyAuthentication=no 本地文件
   绑渠道前置是「该场景在该渠道下已有 ACTIVE 模板」，顺序不能颠倒。
 - 阿里云渠道 `config`：`accessKeySecret` 落库加密、读取返回 `******`；`accessKeyId` 明文返回（设计如此）。
   发送时签名优先取模板 `signName`，回退实例 `config.signName`，两处皆空则报错。
+- 微信公众号渠道（`docs/13`）：实例 `wechat_mp_prod`，`appSecret` 加密、`appId` 明文（同上规律）。
+  三个必须记住的点：
+  1. **路由按 `receiveType` 选渠道**（不是 priority 抢占）：MOBILE→短信、OPENID→微信，同一场景可共存
+  2. **微信模板的 `content` 不发送**，只做平台渲染/审计；实际下发 `data` 键值对，
+     key 是 `thing2` 这类**不带 `.DATA`** 的名字，值为 `{"value":…}`，映射靠模板 `extJson.fieldMapping`
+  3. **平台不生成 openid**，须业务侧经网页授权/消息回调获取 —— 刻意不承担
+  当前阻塞：出口 IP `123.152.163.201` 未进公众号白名单（`40164`），故**尚未真实送达过一条**；
+  加白名单前 OPENID 调用会记 `AUTH_ERROR` 终态且不自动重试。
+- **`/preview` 不是校验器**：不跑必填、不跑 `strictVariables`、不跑类型转换，`code=0` 只代表能渲染。
+  同理 `/test` 端点不读模板 `extJson`，验证不了 `fieldMapping`/`url`。
+- **短信模板 `strict_variables=1`、微信模板 `0`**：一份"并集变量"在 preview 两边都过，真实发送时
+  短信侧多余变量报 **400006**。要么按 `receiveType` 分别传参，要么把短信模板改 strict=false（需新起版本）。
