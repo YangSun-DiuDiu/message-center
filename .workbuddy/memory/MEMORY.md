@@ -212,6 +212,12 @@ scp -o PreferredAuthentications=password -o PubkeyAuthentication=no 本地文件
   绑渠道前置是「该场景在该渠道下已有 ACTIVE 模板」，顺序不能颠倒。
 - 阿里云渠道 `config`：`accessKeySecret` 落库加密、读取返回 `******`；`accessKeyId` 明文返回（设计如此）。
   发送时签名优先取模板 `signName`，回退实例 `config.signName`，两处皆空则报错。
+- **场景清单（4 个，2026-12-13 12:2x 起，每个只绑 `aliyun_sms_prod`）**：
+  `AUTH_SMS_CODE`→登录验证码（模板 id=4 / `SMS_512231197`）；
+  `TICKET_CREATED`→**点检任务**（id=6 / `SMS_512780741`，变量 planName/deviceCount(INT)/planDate）；
+  `OPS_ALERT_TRIGGERED`→设备离线五变量（id=7 / `SMS_512755790`，74 字 2 段）；
+  `WORK_ORDER_DISPATCH`→**工单提醒**（id=11 / `SMS_512846259`，变量 orderNo/deviceName/tenantName/faultDesc，
+  渲染 80 字 **2 段**）。点检与工单是**不同业务事件**，不得挤进同一场景靠版本覆盖。
 - 微信公众号渠道（`docs/13`）：实例 `wechat_mp_prod`，`appSecret` 加密、`appId` 明文（同上规律）。
   三个必须记住的点：
   1. **路由按 `receiveType` 选渠道**（不是 priority 抢占）：MOBILE→短信、OPENID→微信。
