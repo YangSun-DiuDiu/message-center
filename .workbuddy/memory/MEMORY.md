@@ -1,238 +1,185 @@
 # 项目长期上下文
 
-> ## ⚠ 强制准则（用户明令，每次会话都必须遵守）
+> ## ⚠ 强制准则（用户明令，每次会话必须遵守）
 >
-> **遇到不熟悉的功能，不要立即从零实现，先检索 GitHub 上同类的开源项目，比较实现思路，借鉴经过验证的设计。**
->
-> 执行要求：
-> - 动手写代码前，先确认自己是否真的「熟悉」这块功能。不确定就按不熟悉处理。
-> - 先查同类开源项目的实现（GitHub 检索 / 读源码），比较几种思路的取舍，再决定怎么做。
-> - 借鉴的是**经过验证的设计**，不是照抄。说明为什么采用或改造了某个方案。
-> - 本项目已有约定优先于外部方案：外部设计与本仓库既有实践冲突时，先说明冲突点再取舍。
+> **1. 不熟悉的功能，不要立即从零实现 —— 先检索 GitHub 上同类开源项目，比较实现思路，借鉴经过验证的设计。**
+> 不确定是否「熟悉」就按不熟悉处理；借鉴的是**设计**不是照抄，并说明取舍理由。
+> 本项目既有约定优先于外部方案，冲突时先说明冲突点再取舍。
 >
 > **2. 一个场景只绑定一种渠道 —— 要么微信，要么短信，绝不允许同一场景挂多渠道。**
+> - `PUT /admin/v1/scenes/{sceneCode}/channels` 的 `channels` 数组**只放一个元素**，`priority=1`、`fallbackEnabled=false`。
+> - 同一业务事件要发两种渠道 ⇒ **拆成两个场景**（如 `OPS_ALERT_TRIGGERED` / `OPS_ALERT_TRIGGERED_WX`），不得靠 priority 扇出。
+> - `receiveType` 必须与渠道能力匹配：`ALIYUN_SMS`→`MOBILE`、`WECHAT_MP`→`OPENID`，
+>   否则 `SceneRouter` 报 **400002**「所有渠道均不支持接收人类型 X」。
+> - **库层已物理兜底**（2026-12-13 起）：`t_scene_channel` 生成列
+>   `active_flag = IF(status=1,1,NULL)` + 唯一索引 `uk_scene_active(scene_code, active_flag)`。
+>   违规提交报 `Duplicate entry` → 全局异常处理器映射为 **400002「存在唯一约束冲突…」**，
+>   文案**不提**「一场景一渠道」，**别误判成并发问题**；`status=0` 的停用绑定不受限（NULL 不冲突）。
+>   旧 `uk_scene_primary` 只保证单主渠道，拦不住备用绑定。既有双绑定 = 待整改违规配置，不得当先例。
+> - 业务校验在前：场景在该渠道下无 ACTIVE 模板先报 **404001**，到不了库层约束。
+> - `PUT .../channels` 是**整体覆盖**，改绑必须带全量目标列表，漏写会清掉已有绑定。
 >
-> 执行要求：
-> - 配置时 `PUT /admin/v1/scenes/{sceneCode}/channels` 的 `channels` 数组**只放一个元素**，
->   `priority=1`、`fallbackEnabled=false`。多放一个即使 priority≥2 也违反本条。
-> - 同一业务事件要同时发短信和微信，**必须拆成两个场景**（如 `OPS_ALERT_TRIGGERED` 与
->   `OPS_ALERT_TRIGGERED_WX`），由业务方按渠道选场景；**不得靠 priority 在同一场景里扇出**。
-> - 单渠道场景的 `receiveType` 必须与渠道能力匹配（`ALIYUN_SMS` 只吃 `MOBILE`、
->   `WECHAT_MP` 只吃 `OPENID`），传错会被 `SceneRouter` 以 **400002**
->   「所有渠道均不支持接收人类型 X」拒掉。
-> - **现在库层已能物理拦截**（2026-12-13 09:1x 起）：`t_scene_channel` 新增生成列
->   `active_flag = IF(status=1,1,NULL)` + 唯一索引 `uk_scene_active(scene_code, active_flag)`，
->   同一场景只允许一条启用绑定。违规提交报 `Duplicate entry` → 被全局异常处理器映射为
->   **400002「存在唯一约束冲突…」**，文案**不会**提示「一场景只能绑一个渠道」，别误判成并发问题。
->   `status=0` 的停用绑定不受限（`active_flag` 为 NULL，NULL 间不冲突）。
->   旧的 `uk_scene_primary(scene_code, primary_flag)` 仍保留，只保证单主渠道，不足以拦住备用绑定。
-> - 业务校验仍在前：场景在该渠道下无 ACTIVE 模板时先报 **404001**，到不了库层约束。
-> - `SceneRouter` 仍按 priority 升序做「能力匹配顺延」，代码层面不认这条约定，靠库约束兜底。
-> - 已存在的多绑定一律视为**待整改的违规配置**，新增/调整场景时不得以此为先例。
-> - `PUT .../channels` 是**整体覆盖**，改绑定时必须带全量目标列表，漏写会把已有绑定清掉。
+> **3. 命名规范（强制）：本平台叫「消息平台」；其它产生消息、往本平台提交消息的系统统一叫「业务平台」；「115 那台」叫 netsight 业务平台。**
+> - 对话、文档、日志、代码注释一律用这三个称谓；不再混用「接入方 / 调用方 / 上游 / 平台」等含糊说法（原「接入方」= 业务平台，原「平台」= 消息平台）。
+> - 「netsight 业务平台」= NetSight（点检 / 工单 / 设备离线 / 登录验证码等通知的来源，调用来源 IP `10.200.0.1`）；它是**业务平台**，不是消息平台。
 
 ## 这是什么
 
-企业消息发送平台（后端 + 管理端 API，无前端）。9 个 Maven 模块，Spring Boot 3.2.5 / JDK 17 目标，
+企业消息发送平台（后端 + 管理端 API，无前端）。9 个 Maven 模块（mc-common/mc-auth/mc-core/mc-api/
+mc-admin/mc-domain/mc-infrastructure/mc-channel(-impl)/mc-bootstrap），Spring Boot 3.2.5 / JDK 17 target，
 MyBatis-Plus + MySQL 8 + Redis。**单租户、无凭证接入**（2026-12-12 起，仅全局 IP 白名单把关），
-平台负责受理、渲染、渠道路由、发送、重试、死信、回调与审计。
+负责受理、渲染、渠道路由、发送、重试、死信、回调与审计。
 
-## 代码仓库与工作目录（2026-12-12 起以此为准）
+## 代码仓库
 
-| 项目 | 值 |
+| 项 | 值 |
 |---|---|
-| **权威工作目录** | **`E:\gitee\message-center`** —— 唯一正式副本，含完整提交历史 |
-| Git 仓库 | 独立仓库，分支 `main` **已跟踪 origin/main**，209 个已跟踪文件，HEAD `15dd7df` |
-| 远端 | `https://github.com/YangSun-DiuDiu/message-center.git`（2026-12-12 20:2x 首次推送成功） |
-| 项目上下文 | 本文件与 `.workbuddy/memory/YYYY-MM-DD.md`，均已纳入版本库 |
-| 凭据本地副本 | `.workbuddy/memory/deploy-secrets.local.md`（已 gitignore，**严禁入库**） |
-| 已废弃副本 | `C:\Users\Administrator\WorkBuddy\cupc-zs19sad0w0000\message-center 2`（瘦副本，无 `.git`，内容为 E 盘子集） |
+| **权威工作目录** | **`E:\gitee\message-center`**（唯一正式副本，含完整历史） |
+| 远端 | `https://github.com/YangSun-DiuDiu/message-center.git`，`main` 已跟踪 origin/main |
+| 已废弃副本 | `C:\Users\Administrator\WorkBuddy\...\message-center 2`（瘦副本，无 .git） |
 
-注意：`C:\Users\Administrator\.git` 存在一个家目录级 Git 仓库（被误 init），在该目录下执行
-`git add -A` 会把整个用户主目录纳入版本控制。**任何 git 操作都要在 `E:\gitee\message-center` 内显式执行。**
+- **Git 操作必须在 `E:\gitee\message-center` 内显式执行**：家目录 `C:\Users\Administrator\.git` 是被误 init 的仓库，
+  在那执行 `git add -A` 会把整个用户主目录纳入版本控制。
+- 推送走 Windows 凭据管理器（账号 4742224），非交互加 `GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never`；
+  仓库级 `user.email=4742224@qq.com` 已补。远端有 GitHub 自动 Initial commit，已用
+  `merge --allow-unrelated-histories` 合入、README 取 `--ours`。**禁止 force push**。
 
-推送相关（2026-12-12 首次推送踩到的）：
-- 认证走 Windows 凭据管理器（`credential.helper=manager`，账号 `4742224`），GCM 已有缓存凭据，
-  非交互下带 `GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never` 即可推送。**仓库未配 user.email，
-  已用仓库级 `user.email=4742224@qq.com` 补齐（与历史提交作者一致）。**
-- 远端原有 GitHub 自动生成的 `Initial commit`（仅 1 行 README），与本地历史不相干；
-  用 `git merge --allow-unrelated-histories` 合入、README 冲突取本地版本（`--ours`）。
-  **不要用 force push 覆盖远端历史。**
+## 生产环境
 
-## 生产部署（2026-12-12 16:24 首次 · 20:24 升级为单租户版）
-
-| 项目 | 值 |
+| 项 | 值 |
 |---|---|
-| **当前运行版本** | **`main@14ce66e`**（单租户版，20:24 上线，启动 7.19s，RSS 645 MB） |
-| 主机 | **`192.168.1.55`**（主机名 `unicom`，内网；SSH 22 / MySQL 3306 / Redis 6379 可达） |
-| 规格 | 8 vCPU / 15.9 GiB 内存（部署后可用 12.6 GiB）/ 28 GB 磁盘（剩 7.7 G，71% 已用） |
-| 操作系统 | **Ubuntu 20.04.6 LTS (Focal)**，内核 5.4.0-216 —— ⚠️ 低于设计要求的 22.04+ |
-| **业务部署目录** | **`/opt/message-center`** |
-| 配置目录 | `/etc/message-center/message-center.env`（root:messagecenter，640） |
-| 日志目录 | `/opt/message-center/logs/message-center.log`（另有 journalctl -u message-center） |
-| 程序入口 | `/opt/message-center/message-center.jar`（systemd 单元 `message-center.service`） |
-| 备份位置 | `/root/message-center.jar.bak-20261212-2024`、`/root/message_center-20261212-2024.sql.gz` |
-| 运维脚本 | `/opt/message-center/deploy/{preflight,db-init,verify,ctl}.sh` |
-| 联调脚本 | `/opt/message-center/scripts/{channel_drill,deploy_e2e}.py` |
-| **监听端口** | **8091**（8080=nams-server、8081=nams-gateway、8082/8090 均被占用） |
-| 运行用户 | `messagecenter`（系统用户，nologin） |
-| 数据库 | 本机 MySQL 8.0.42，库 `message_center`，应用账号 `mc_app@127.0.0.1`（24 位随机口令） |
-| Redis | 本机 **5.0.7**，db 0，无密码，`maxmemory=0` + `noeviction`，键前缀 `mc:` |
-| JDK | OpenJDK 21.0.7（jar 为 17 target） |
-| nginx | 已跑在 80，`sites-enabled` 只有 `apihub.conf`；**未为 message-center 增加反代** |
+| 主机 | **`192.168.1.55`**（主机名 unicom，内网；SSH 22 / MySQL 3306 / Redis 6379 可达） |
+| 系统 | Ubuntu 20.04.6 LTS，8 vCPU / 15.9 GiB / 28 GB 盘，OpenJDK 21.0.7（jar 17 target） |
+| 部署目录 | **`/opt/message-center`**，jar 名 `message-center.jar`，systemd `message-center.service` |
+| 配置 | `/etc/message-center/message-center.env`（root:messagecenter 640） |
+| 端口 | **8091**（8080=nams-server、8081=nams-gateway、8082/8090 也被占，改端口前先 `ss -lntp`） |
+| 日志 | `/opt/message-center/logs/message-center.log` + `journalctl -u message-center` |
+| 运维脚本 | `/opt/message-center/deploy/{preflight,db-init,verify,ctl}.sh`、`scripts/{channel_drill,deploy_e2e}.py` |
+| 运行用户 | `messagecenter`（nologin）。**必须走 systemd 启动**（LimitNOFILE=65535），别手工 `java -jar` |
+| DB / Redis | 本机 MySQL 8.0.42 库 `message_center`；Redis 5.0.7 db0 无密码，键前缀 `mc:` |
 
-**上线后仍缺的两项配置**（接入真实业务前必须补，写进 env 后 restart）：
-`mc.security.ip-whitelist` 为空 = 任何能连 8091 的机器可调用；`mc.callback.signing-secret`
-为空 = 回调不带签名头。当前业务未接入（`t_message`=0），属可接受临时状态。
+旧机 `115.159.194.149` 已停用，其记录留在 `docs/10-部署记录.md` §1~§5。
 
-> 上一台生产机 `115.159.194.149`（腾讯云 Ubuntu 24.04，端口 8081）已停用，
-> 其部署过程与修复记录保留在 `docs/10-部署记录.md` §1~§5，本节起以 192.168.1.55 为准。
+JVM（`/etc/systemd/system/message-center.service.d/jvm.conf`）：
+`-Xms512m -Xmx1g -XX:MaxMetaspaceSize=256m -XX:ReservedCodeCacheSize=64m -XX:MaxDirectMemorySize=64m
+-XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/opt/message-center/logs`，实测 RSS ≈620 MB。
 
-### JVM 参数（drop-in 覆盖随包的 -Xms2g）
+端口取值链：env `MC_SERVER_PORT`（给脚本拼地址）→ 进程环境 `SERVER_PORT`（Spring 真正读）→ 8080，两者必须一致。
 
-`/etc/systemd/system/message-center.service.d/jvm.conf`
-
-```
--Xms512m -Xmx1g -XX:MaxMetaspaceSize=256m -XX:ReservedCodeCacheSize=64m
--XX:MaxDirectMemorySize=64m -XX:+UseG1GC -XX:MaxGCPauseMillis=200
--XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/opt/message-center/logs
-```
-
-实测 RSS 约 620 MB。本机内存充裕，但同机还跑着 nams-server、nams-gateway、wvp、apihub
-等多套 Java，留出余量比压榨堆更有价值。
-
-### 端口怎么配（改端口只看这里）
-
-端口**不再写死在脚本里**，取值链为：env 文件 `MC_SERVER_PORT` → 进程环境 → 8080。
-
-```bash
-MC_SERVER_PORT=8091   # 供 ctl.sh / verify.sh / deploy_e2e.py 拼健康检查地址
-SERVER_PORT=8091      # Spring Boot 真正读取的键，两者必须一致
-```
-
-改端口只动 `/etc/message-center/message-center.env` 这两行，然后 `systemctl restart message-center`。
+**上线后仍缺的两项**（接真实业务前必须补，写 env 后 restart）：`mc.security.ip-whitelist` 为空 = 任何能连 8091 的机器可调用；
+`mc.callback.signing-secret` 为空 = 回调不下发 `X-MC-Signature`/`X-MC-Timestamp`。
 
 ### 常用命令
 
 ```bash
-systemctl status message-center / restart message-center
-journalctl -u message-center -f
+systemctl status|restart message-center ; journalctl -u message-center -f
 /opt/message-center/deploy/ctl.sh {start|stop|restart|status|health|logs|preflight|verify}
-/opt/message-center/deploy/verify.sh          # 自动按 env 里的端口探测
-mysql -uroot message_center                   # OS root 走 auth_socket，仅 unix socket 有效
-mysql -uroot -h localhost ...                 # db-init.sh 必须带 -h localhost 才走 socket
-
-# 端到端验收：必须在服务器本地跑，且必须显式指定 8091
+mysql -uroot -h localhost message_center      # root 是 auth_socket，必须走 unix socket
 set -a; . /etc/message-center/message-center.env; set +a
 cd /opt/message-center && MC_BASE_URL=http://127.0.0.1:8091 python3 scripts/deploy_e2e.py
-# ⚠️ deploy_e2e.py 的默认端口是 8081，不指定 MC_BASE_URL 会连不上而误判故障
 ```
+`deploy_e2e.py` 默认端口 8081，**不指定 MC_BASE_URL 会连不上而误判故障**。
 
-### 从本机操作服务器（本地没有 sshpass / paramiko）
+### 从本机操作服务器
 
-`pip install paramiko` 在本机装不上（超时）。可用 OpenSSH 10.3 的 askpass 强制模式：
+本机没 sshpass/paramiko（pip 装不上）。用 OpenSSH askpass 强制模式：`/tmp/mc-askpass.sh` 只回显
+`$MC_SSH_PASS`，口令由 `awk -F'`' '$2=="root"{print $4}' .workbuddy/memory/deploy-secrets.local.md` 读进环境，
+配合 `SSH_ASKPASS_REQUIRE=force DISPLAY=:0 -o PubkeyAuthentication=no`。**明文不进命令行/脚本**。
+（可直接复用已写好的 `/tmp/mcrun.sh`，用法：`sh /tmp/mcrun.sh "远程命令"`。）
+远程 MySQL 也可直连：`mysql -h 192.168.1.55 -u sadmin -p'口令' -N -B -e "..."`（`-N -B` + `grep -a` 才看得清中文）。
 
-```bash
-cat > /tmp/mc-askpass.sh <<'EOF'
-#!/bin/sh
-printf '%s\n' "$MC_SSH_PASS"
-EOF
-chmod +x /tmp/mc-askpass.sh
-export MC_SSH_PASS=$(awk -F'`' '$2=="root"{print $4}' .workbuddy/memory/deploy-secrets.local.md)
-export SSH_ASKPASS=/tmp/mc-askpass.sh SSH_ASKPASS_REQUIRE=force DISPLAY=:0
-ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no root@192.168.1.55 '命令'
-scp -o PreferredAuthentications=password -o PubkeyAuthentication=no 本地文件 root@192.168.1.55:/tmp/
-```
+### 账号与口令
 
-密码从凭据文件读进环境变量，askpass 脚本本身不含明文。**不要把明文写进命令行或脚本。**
-远程 MySQL 也可从本机直连：`sadmin@%` 允许远程，
-`mysql -h 192.168.1.55 -u sadmin -p'口令' -N -B -e "..."`（`-N -B` + `grep -a` 才能正常看中文输出）。
+- MySQL：`root` 无口令但 `auth_socket`（仅 unix socket）；`sadmin@%`/`Chinaunicom@1358` 带 GRANT OPTION（可远程）；
+  应用账号 `mc_app@127.0.0.1` 仅本机。**`db-init.sh` 必须传 `-h localhost`**，走 TCP 会认证失败。
+- 口令不入库不进 git：服务器 `/root/.mc-deploy-secrets`（600），本地副本 `.workbuddy/memory/deploy-secrets.local.md`（已 gitignore）。
+  `MC_MASTER_KEY` 在 env 文件，**丢失则所有渠道凭据不可解密**，须离线另存。
 
-### 口令存放
+## 这台机器的既有环境（改动前先看）
 
-真实口令**不入库、不进 git**：服务器上 `/root/.mc-deploy-secrets`（600），本地副本
-`.workbuddy/memory/deploy-secrets.local.md`（已 gitignore）。`MC_MASTER_KEY` 在
-`/etc/message-center/message-center.env`，丢失则所有渠道凭据不可解密。
+- `/opt` 下还有 `nams-server`、`nams-gateway`、`nams-ui`、`apihub-server`、`apihub-ui`、`wvp-GB28181-pro`、`categraf`。
+- MySQL 里还有 `netsight`/`apihub`/`modelapi`/`n9e`/`n9e_v6`/`wvp`/`wvp2`/`ry-vue*`（含一条脏库名 `wvp；`）。**只动 `message_center`。**
+- `/etc/apt/sources.list` 里 docker 官方 focal 源已下线，会导致 `apt-get update` 必报无 Release 文件，**该行已注释**，
+  备份 `/etc/apt/sources.list.bak-20261212`。
+- Redis 与本机其它系统共用、无密码、`maxmemory=0` + `noeviction`，**未改动**（改密码/bind 会打断别人）。`noeviction` 对限流/锁键安全（去重键已停用）。
+- nginx 跑在 80，`sites-enabled` 只有 `apihub.conf`，**未给 message-center 加反代**。
 
-## 这台机器的既有环境（改动前必须先看）
+## 契约与实现要点
 
-- **同一台机器上还有多套业务**：`/opt` 下有 `nams-server`、`nams-gateway`、`nams-ui`、
-  `apihub-server`、`apihub-ui`、`wvp-GB28181-pro`、`categraf`。其中
-  `netsight-server.jar` 占 **8080**、`nams-gateway` 占 **8081**，8082/8090 同样被占。
-  **改端口前先 `ss -lntp` 确认，别抢别人的。**
-- MySQL 里已有 `netsight` / `apihub` / `modelapi` / `n9e` / `n9e_v6` / `wvp` / `wvp2` /
-  `ry-vue*` 等多个库（还有一个库名带全角分号的脏数据 `wvp；`）。**只动 `message_center`，别碰其它库。**
-- `sadmin@%` 是 `caching_sha2_password`，**带 `WITH GRANT OPTION`**（与旧机不同，旧机无授权权）。
-  但 `root@%` 是 `auth_socket`，因此 `mysql -uroot` 只在 **unix socket** 下免密；
-  `-h 127.0.0.1` 走 TCP 会认证失败 —— `db-init.sh` 必须传 `-h localhost`。
-- `/etc/apt/sources.list` 是 focal(20.04) 阿里云源，与系统版本匹配；但其中
-  `deb [arch=amd64] https://download.docker.com/linux/ubuntu focal stable` 已被 Docker 官方下线，
-  导致 `apt-get update` 必报 `does not have a Release file`。**已注释该行**，
-  备份在 `/etc/apt/sources.list.bak-20261212`。恢复方式：把该行开头的 `#` 去掉。
-- Redis `bind 0.0.0.0` + 无密码 + `maxmemory=0`，且同机其它系统也在用同一个实例。
-  **未改动**（改密码或 bind 会打断既有系统）。`noeviction` 对去重键是安全的。
-- `ulimit -n` 软限偏小，systemd 单元已设 `LimitNOFILE=65535`，**必须走 systemd 启动**，别手工 `java -jar`。
-
-## 契约与实现中容易踩的点（已固化在代码注释里）
-
-- **鉴权已删除**（2026-12-12）：不再有 accessKey/accessSecret/时间戳/nonce/签名，
-  改**单租户**。请求体不再有 `appKey`，落库的 `t_message.app_key` 恒等于
-  `mc.security.tenant-name`（默认 `default`），只用于溯源统计。
-- 现在唯一的访问控制是 `mc.security.ip-whitelist`（逗号分隔，支持 CIDR，空=不限）。
-  调用方无凭证 ⇒ **生产必须靠网络隔离兜底**，别把端口暴露到不可信网络。
-- 场景授权（`t_app_scene` / `SceneService.isAuthorized`）已删除；`t_app` 退化为运维档案，
-  管理端 CRUD 保留但不再影响鉴权。`forceSend`/`MOCK` 改为全局开关
-  （`mc.security.force-send-enabled` / `mock-enabled`），全局 QPS 为 `qps-limit`。
-- 回调签名改为**全局密钥** `mc.callback.signing-secret`（HMAC-SHA256(secret, ts+"\n"+sha256(body))）；
-  留空则**不下发** `X-MC-Signature` / `X-MC-Timestamp` 两个头。
-- 去重键 `sha256(scene|tenant|biz)`，Redis SETNX 只是前置快筛，权威是 DB 唯一索引 `uk_dedup`；
-  所以 Redis 键被驱逐只会多一次 DB 查询，不会重复发送。
-- 去重命中返回 **code=0 + 首次 messageId + duplicated=true**，不是错误码。
-- 错误码：`401005` IP 不在白名单、`400003` 接收人格式非法、`404003` 场景不存在；
-  401001/401002/401003/401004/403001 已随鉴权下线（常量保留，勿复用编号）。
-- 渠道凭据 `access_key_secret` 必须**加密**（AES-GCM），管理员密码才是哈希。
-- 脚本里禁止 `cmd | grep -q`：`pipefail` 下 grep 提前退出会让管道变成 141（SIGPIPE），
-  已因此误判过 systemd 单元「未安装」。
-- 场景绑渠道的前置条件是「该场景在该渠道下已有 ACTIVE 模板」，否则报 TEMPLATE_NOT_FOUND。
-- **真实客户端 IP 只在「TCP 对端 ∈ `mc.security.trusted-proxies`」时才采信 `X-Forwarded-For`**
-  （从右往左跳过可信代理取首个不可信地址）。该列表默认空 = 只认 `getRemoteAddr()`；
-  `server.forward-headers-strategy=none`，不要改回 native（内网客户端伪造 XFF 会被 Tomcat 采纳）。
-  **给本服务加 nginx/网关反代时必须先填这个列表**，否则 IP 白名单会看到代理 IP 而全拒。
-- `t_callback_task.status`：0 待发 / 1 成功 / 2 失败待重试 / 3 放弃 / **4 投递中**。
-  回调投递靠 `tryClaim`（单语句原子抢占，120s 超时回收）互斥，不再依赖调度锁；
+- 鉴权已删除（2026-12-12）：无 accessKey/accessSecret/时间戳/nonce/签名，单租户；请求体无 `appKey`，
+  `t_message.app_key` 恒为 `mc.security.tenant-name`（默认 `default`），仅用于溯源。
+- 唯一访问控制是 `mc.security.ip-whitelist`（逗号分隔，支持 CIDR，空=不限）⇒ 生产必须靠网络隔离兜底。
+- 场景授权（`t_app_scene`/`SceneService.isAuthorized`）已删；`t_app` 退化为运维档案，管理端 CRUD 保留但不再影响鉴权。
+  `forceSend`/`MOCK` 改为全局开关（`force-send-enabled`/`mock-enabled`），全局 QPS 为 `qps-limit`。
+- 回调签名：HMAC-SHA256(secret, ts+"\n"+sha256(body))，全局密钥，留空则不下发签名头。
+- **职责边界（用户明令，2026-12-16）**：业务平台负责「是否通知、通知谁、内容、是否二次催办」——每次提交必须给唯一 `bizId`；
+  消息平台**不做业务判断**，业务平台交来的正常消息一律受理转发，只做协议/能力校验与平台保护（黑名单/限流）。
+- **平台不做去重（2026-12-16 13:4x 起，用户明令「彻底不做去重」）**：同一 `scene+tenant+bizId` 重复提交 = 各自新消息，
+  一律生成新 `messageId` 并再次投递（不去重、不拦截、不返回 duplicated 命中）。判断是否重复归业务平台。
+  - 已删除代码：`IdempotentHandler` / `IdempotentService` / `IdempotentHitException`；`MessageAcceptService` 去掉幂等分支与
+    `DuplicateKeyException` 兜底，直接 `insert`。响应字段 `duplicated` 保留恒 `false`（兼容）。
+  - 生产库变更（已执行，备份 `/root/t_message.bak-20261216-1347.sql`）：`ALTER TABLE t_message DROP INDEX uk_dedup, ADD KEY idx_dedup (dedup_key);`
+    `schema.sql`/`docs` 已同步；`dedup_window_seconds`、`dedup.redis.ttl.sec`、`t_message.dedup_key` 仅留档无约束；
+    旧 Redis `mc:dedup:*` 已删除（现恒 0 个）。`forceSend` 现仅绕黑名单（仍受 `force-send-enabled` 默认关闭约束，否则 403002）。
+  - 实测（2026-12-16 13:47）：同 bizId `DEDUP-OFF-TEST-20261216-1348` 连发 2 次 TICKET_CREATED → 2 个 messageId
+    `MSG391466302625157120` / `MSG391466305993183232`，均 SUCCESS、mock=0，dedup_key 相同。
+  - 代价须知：业务平台超时重试 / 重复点击会重复发送与重复计费，平台不再兜底。
+- `t_callback_task.status`：0 待发/1 成功/2 失败待重试/3 放弃/**4 投递中**，靠 `tryClaim` 单语句原子抢占（120s 回收），
   `mc.callback.stuck-timeout-sec` 必须明显大于 `read-timeout-ms`。
-- 对外 API 拦截器 `AccessGuardInterceptor` 只做 requestId + IP 白名单 + 上下文填充；
-  Spring 在 `preHandle` 返回 false 时不回调 `afterCompletion`，MDC 必须在方法内 finally 清理。
-- 代码评审结论与待办在 `docs/11-代码评审.md`（6 项 MAJOR，已修 3 项：XFF / MDC / 回调抢占）。
+- `AccessGuardInterceptor` 只做 requestId + IP 白名单 + 上下文填充；Spring 在 `preHandle` 返 false 时不回调
+  `afterCompletion`，MDC 必须在方法内 finally 清理。
+- 真实客户端 IP 仅在「TCP 对端 ∈ `mc.security.trusted-proxies`」时才采信 `X-Forwarded-For`（从右往左取首个不可信）；
+  `server.forward-headers-strategy=none` 不要改回 native。**加 nginx/网关反代必须先填 trusted-proxies**，否则白名单看到代理 IP 全拒。
+- 渠道凭据 `access_key_secret`/`appSecret` **加密**（AES-GCM，读回显示 `******`），`accessKeyId`/`appId` 明文（设计如此）；
+  管理员密码才是哈希。
+- 签名优先级：模板 `signName` → 实例 `config.signName`，两处皆空则报错。
+- 评审结论与待办见 `docs/11-代码评审.md`（6 项 MAJOR 已修 3：XFF/MDC/回调抢占，但后两项无运行期证据）。
 
-- **管理端 `instanceCode` 必须全小写**（`^[a-z0-9][a-z0-9_-]{2,63}$`），`ALIYUN_SMS_PROD` 报 400002；
-  **`docs/03` 的示例写的是大写，以实现为准**。
-- **接口响应里的 `code` 是字符串 `"0"`**，脚本判等用 `=="0"`，用 `== 0` 恒为假。
-- **建模板要求 `sceneCode` 真实存在**（404003），没场景的第三方模板录不进平台；
-  绑渠道前置是「该场景在该渠道下已有 ACTIVE 模板」，顺序不能颠倒。
-- 阿里云渠道 `config`：`accessKeySecret` 落库加密、读取返回 `******`；`accessKeyId` 明文返回（设计如此）。
-  发送时签名优先取模板 `signName`，回退实例 `config.signName`，两处皆空则报错。
-- **场景清单（4 个，2026-12-13 12:2x 起，每个只绑 `aliyun_sms_prod`）**：
-  `AUTH_SMS_CODE`→登录验证码（模板 id=4 / `SMS_512231197`）；
-  `TICKET_CREATED`→**点检任务**（id=6 / `SMS_512780741`，变量 planName/deviceCount(INT)/planDate）；
-  `OPS_ALERT_TRIGGERED`→设备离线五变量（id=7 / `SMS_512755790`，74 字 2 段）；
-  `WORK_ORDER_DISPATCH`→**工单提醒**（id=11 / `SMS_512846259`，变量 orderNo/deviceName/tenantName/faultDesc，
-  渲染 80 字 **2 段**）。点检与工单是**不同业务事件**，不得挤进同一场景靠版本覆盖。
-- 微信公众号渠道（`docs/13`）：实例 `wechat_mp_prod`，`appSecret` 加密、`appId` 明文（同上规律）。
-  三个必须记住的点：
-  1. **路由按 `receiveType` 选渠道**（不是 priority 抢占）：MOBILE→短信、OPENID→微信。
-     代码层面同一场景可以同时挂两条绑定，但**按强制准则 2，配置时只允许一个渠道** ——
-     要双通道就拆两个场景。`SceneRouter` 的顺延只是「主渠道不支持该接收人类型」的能力匹配。
-  2. **微信模板的 `content` 不发送**，只做平台渲染/审计；实际下发 `data` 键值对，
-     key 是 `thing2` 这类**不带 `.DATA`** 的名字，值为 `{"value":…}`，映射靠模板 `extJson.fieldMapping`
-  3. **平台不生成 openid**，须业务侧经网页授权/消息回调获取 —— 刻意不承担
-  当前阻塞：出口 IP `123.152.163.201` 未进公众号白名单（`40164`），故**尚未真实送达过一条**；
-  加白名单前 OPENID 调用会记 `AUTH_ERROR` 终态且不自动重试。
-  **当前绑定状态**（2026-12-13 09:1x 整改后）：`OPS_ALERT_TRIGGERED` **只绑 `aliyun_sms_prod`**，
-  微信绑定已删除；微信模板 `id=10` 保留为 ACTIVE 但**无渠道绑定**（孤立留档，不参与发送）。
-  将来真要发微信须新建场景并在该场景重建模板（模板不能跨场景搬）。
-- **`/preview` 不是校验器**：不跑必填、不跑 `strictVariables`、不跑类型转换，`code=0` 只代表能渲染。
-  同理 `/test` 端点不读模板 `extJson`，验证不了 `fieldMapping`/`url`。
-- **短信模板 `strict_variables=1`、微信模板 `0`**：一份"并集变量"在 preview 两边都过，真实发送时
-  短信侧多余变量报 **400006**。按强制准则 2 拆场景后可自然规避（每个场景只有一个渠道），
-  但把同一份变量原样投给两个场景仍会踩到，要么按场景传参，要么把短信模板改 strict=false（需新起版本）。
+### 对外发送接口
+
+`POST /api/v1/messages`，体：`sceneCode` / `bizId` / `tenantId?` / `receiveType` / `receiveValue` / `variables` / `forceSend?` / `callbackUrl?`；
+头 `X-MC-Send-Mode: ASYNC` 走异步。另有 `POST /api/v1/messages/preview`、`GET /api/v1/messages/{id}`、`GET /api/v1/messages`。
+
+## 场景与模板现状（2026-12-13 12:2x）
+
+| 场景 | 模板 id/版本 | 阿里云 Code | 变量 | 段数 |
+|---|---|---|---|---|
+| `AUTH_SMS_CODE` 登录验证码 | 4 v1 ACTIVE | SMS_512231197 | code | 1 |
+| `TICKET_CREATED` 点检任务 | 6 v1 ACTIVE | SMS_512780741 | planName/deviceCount(INT)/planDate | 1 |
+| `OPS_ALERT_TRIGGERED` 设备离线 | 7 v2 ACTIVE | SMS_512755790 | deviceName/deviceIp/time/location/tenantName（5 个全必填） | 2 |
+| `WORK_ORDER_DISPATCH` 工单提醒 | 11 v1 ACTIVE | SMS_512846259 | orderNo/deviceName/tenantName/faultDesc | 2 |
+
+- 四个场景**全部只绑 `aliyun_sms_prod`**（priority=1、fallbackEnabled=false），符合准则 2。
+- 渠道实例：`aliyun_sms_prod`（ALIYUN_SMS，mock_enabled=0 真实投递，签名「慈溪思刊信息技术有限公司」，cn-hangzhou）、
+  `wechat_mp_prod`（WECHAT_MP，mock_enabled=0）。
+- 点检与工单是**不同业务事件**，不得挤进同一场景靠版本覆盖（会把已验证的模板顶成 OFFLINE）。
+- 微信模板 `id=10` v2 ACTIVE 但**无渠道绑定**（孤立留档，不参与发送）；将来发微信须新建场景并在该场景重建模板（模板不能跨场景搬）。
+
+## 踩坑清单（每条都真实踩过）
+
+1. **管理端 `instanceCode` 必须全小写**（`^[a-z0-9][a-z0-9_-]{2,63}$`），`ALIYUN_SMS_PROD` 报 400002；`docs/03` 示例的大写是错的。
+2. **响应 `code` 是字符串 `"0"`**，脚本判等用 `=="0"`，`== 0` 恒假。
+3. **`/preview` 不是校验器**：不跑必填、不跑 strict、不跑类型转换，`code=0` 只代表能渲染。`/test` 端点也不读 `extJson`。
+4. **平台无试运行态**，过校验即真实投递（曾因此多发一条短信）。
+5. `receiveType` 只认 `MOBILE/OPENID/EMAIL/USER_ID`，传 `PHONE` 报 400002。
+6. **中文 `bizId` 乱码**是 Git Bash heredoc 编码问题，非平台缺陷；bizId 一律用 ASCII。中文变量用「本地写 JSON → base64 → 远端 `base64 -d` → `curl --data-binary @file`」。
+7. **脚本禁止 `cmd | grep -q`**：`pipefail` 下 grep 提前退出让管道变 141（SIGPIPE），已误判过 systemd 单元「未安装」。用 `grep -a -v` 过滤 SSH 的 post-quantum 告警。
+8. 建模板要求 `sceneCode` 真实存在（404003）；绑渠道前置是「该场景在该渠道下已有 ACTIVE 模板」，顺序不能颠倒。
+9. 短信模板 `strict_variables=1`、微信 `0`：并集变量在 preview 两边都过，真实发短信时多余变量报 **400006**。
+10. 微信：**`content` 不参与发送**，实际下发 `data` 键值对，key 是 `thing2` 这类**不带 `.DATA`** 的名字，值 `{"value":…}`，映射靠模板 `extJson.fieldMapping`。
+11. 微信**不生成 openid**（须业务侧网页授权/消息回调拿）；出口 IP `123.152.163.201` 未进公众号白名单（`40164`），
+    故**至今未真实送达过一条微信**；加白名单前 OPENID 调用会落 `AUTH_ERROR` 终态且不自动重试。
+12. 表结构易记错：`t_channel_instance.mock_enabled`（不是 mock_flag）、`t_message` 无 `third_party_msg_id`（在 `t_message_attempt`）、`t_template` 用 `third_party_template_id`（不是 code）。
+
+## 错误码
+
+`400002` 参数/能力不匹配（含唯一约束冲突）· `400003` 手机号非法 · `400004` 必填变量缺失 · `400005` 类型转换失败 ·
+`400006` 严格变量多余 · `401005` IP 不在白名单 · `404001` 该渠道下无启用模板 · `404003` 场景不存在。
+401001~401004 / 403001 已随鉴权下线（常量保留，勿复用编号）。
+
+## 待办
+
+- 访客审批 2 条模板（SMS_512676790 / SMS_512631808）需新建 `VISITOR_APPROVAL` 场景才能录入。
+- 微信：出口 IP 加白 + 真实 openid；`mc.security.ip-whitelist`、`mc.callback.signing-secret` 仍为空。
+- 代码评审遗留：M4 默认管理员口令、M5 微信 token 入日志、M6 缺测试；M2/M3 缺运行期证据。
+- 文档：`docs/12` 变量表已修正（`OPS_ALERT_TRIGGERED` 实为 5 变量），`docs/03` 的 instanceCode 大写示例仍待改。

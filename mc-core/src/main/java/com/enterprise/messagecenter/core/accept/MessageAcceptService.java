@@ -1,6 +1,5 @@
 package com.enterprise.messagecenter.core.accept;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.enterprise.messagecenter.common.BizException;
 import com.enterprise.messagecenter.common.ErrorCode;
 import com.enterprise.messagecenter.common.HashUtils;
@@ -9,12 +8,10 @@ import com.enterprise.messagecenter.common.SensitiveMasker;
 import com.enterprise.messagecenter.common.SnowflakeIdGenerator;
 import com.enterprise.messagecenter.core.dispatch.DispatchService;
 import com.enterprise.messagecenter.core.dispatch.DispatchWorkerPool;
-import com.enterprise.messagecenter.core.guard.IdempotentService;
 import com.enterprise.messagecenter.core.model.AcceptContext;
 import com.enterprise.messagecenter.core.model.AcceptResult;
 import com.enterprise.messagecenter.core.model.MessageCommand;
 import com.enterprise.messagecenter.domain.entity.Message;
-import com.enterprise.messagecenter.domain.enums.ChannelType;
 import com.enterprise.messagecenter.domain.enums.MessageStatus;
 import com.enterprise.messagecenter.domain.enums.SendMode;
 import com.enterprise.messagecenter.domain.mapper.MessageMapper;
@@ -24,7 +21,6 @@ import com.enterprise.messagecenter.infrastructure.metrics.MessageCenterMetrics;
 import com.fasterxml.jackson.core.type.TypeReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -42,7 +38,6 @@ public class MessageAcceptService {
 
     private final List<AcceptHandler> handlers;
     private final MessageMapper messageMapper;
-    private final IdempotentService idempotentService;
     private final DispatchService dispatchService;
     private final DispatchWorkerPool workerPool;
     private final SnowflakeIdGenerator idGenerator;
@@ -52,7 +47,6 @@ public class MessageAcceptService {
 
     public MessageAcceptService(List<AcceptHandler> handlers,
                                 MessageMapper messageMapper,
-                                IdempotentService idempotentService,
                                 DispatchService dispatchService,
                                 DispatchWorkerPool workerPool,
                                 SnowflakeIdGenerator idGenerator,
@@ -61,7 +55,6 @@ public class MessageAcceptService {
                                 MessageCenterProperties properties) {
         this.handlers = handlers;
         this.messageMapper = messageMapper;
-        this.idempotentService = idempotentService;
         this.dispatchService = dispatchService;
         this.workerPool = workerPool;
         this.idGenerator = idGenerator;
@@ -87,19 +80,12 @@ public class MessageAcceptService {
             for (AcceptHandler handler : handlers) {
                 handler.handle(context);
             }
-        } catch (IdempotentHitException hit) {
-            AcceptResult result = buildDuplicateResult(hit.getMessageId());
-            metrics.recordAccept(command.getAppKey(), command.getSceneCode(), "duplicated",
-                    System.currentTimeMillis() - start);
-            return result;
         } catch (BizException e) {
-            idempotentService.release(context.getDedupKey(), context.getMessageId());
             metrics.recordReject(command.getAppKey(), command.getSceneCode(), e.getErrorCode().getCode());
             metrics.recordAccept(command.getAppKey(), command.getSceneCode(), "reject",
                     System.currentTimeMillis() - start);
             throw e;
         } catch (RuntimeException e) {
-            idempotentService.release(context.getDedupKey(), context.getMessageId());
             metrics.recordAccept(command.getAppKey(), command.getSceneCode(), "error",
                     System.currentTimeMillis() - start);
             throw e;
@@ -108,16 +94,8 @@ public class MessageAcceptService {
         applyMockFlag(context);
         resolveRetryPolicy(context);
 
-        Message message;
+        Message message = persist(context);
         AcceptResult result;
-        try {
-            message = persist(context);
-        } catch (IdempotentHitException hit) {
-            AcceptResult duplicate = buildDuplicateResult(hit.getMessageId());
-            metrics.recordAccept(command.getAppKey(), command.getSceneCode(), "duplicated",
-                    System.currentTimeMillis() - start);
-            return duplicate;
-        }
 
         if (command.getSendMode() == SendMode.ASYNC) {
             workerPool.submit(message.getId());
@@ -226,44 +204,9 @@ public class MessageAcceptService {
         message.setClientIp(cmd.getClientIp());
         message.setRequestId(cmd.getRequestId());
 
-        try {
-            messageMapper.insert(message);
-            return message;
-        } catch (DuplicateKeyException e) {
-            // DB 唯一索引是幂等的最终防线：并发的另一个请求已经落库
-            Message existing = messageMapper.selectOne(new LambdaQueryWrapper<Message>()
-                    .eq(Message::getDedupKey, context.getDedupKey())
-                    .last("LIMIT 1"));
-            if (existing == null) {
-                throw e;
-            }
-            int ttl = context.getScene() != null && context.getScene().getDedupWindowSeconds() != null
-                    ? context.getScene().getDedupWindowSeconds() : 86400;
-            idempotentService.overwrite(context.getDedupKey(), existing.getMessageId(), ttl);
-            throw new IdempotentHitException(existing.getMessageId());
-        }
-    }
-
-    private AcceptResult buildDuplicateResult(String messageId) {
-        Message existing = messageMapper.selectOne(new LambdaQueryWrapper<Message>()
-                .eq(Message::getMessageId, messageId)
-                .last("LIMIT 1"));
-        if (existing == null) {
-            AcceptResult result = AcceptResult.accepted(messageId, MessageStatus.ACCEPTED);
-            result.setDuplicated(true);
-            return result;
-        }
-        AcceptResult result = AcceptResult.accepted(existing.getMessageId(),
-                MessageStatus.of(existing.getStatus()));
-        result.setDuplicated(true);
-        result.setChannelType(existing.getChannelType() == null
-                ? null : ChannelType.of(existing.getChannelType()));
-        result.setChannelInstanceCode(existing.getChannelInstanceCode());
-        result.setCostMs(existing.getCostMs());
-        result.setForced(existing.getForceSend() != null && existing.getForceSend() == 1);
-        result.setErrorCode(existing.getErrorCode());
-        result.setErrorMsg(existing.getErrorMsg());
-        return result;
+        // 平台不做去重：同一 bizId 重复提交也按新消息受理并各自投递（判断交给业务平台）
+        messageMapper.insert(message);
+        return message;
     }
 
     private String generateMessageId() {

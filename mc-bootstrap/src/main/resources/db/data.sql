@@ -14,7 +14,7 @@ INSERT IGNORE INTO t_sys_config (config_key, config_value, value_type, descripti
 ('retry.ladder.default',           '[60,300,900]', 'JSON', '全局重试阶梯(秒)', 1),
 ('dispatch.scan.batch',            '200',          'INT',  '调度单次捞取条数', 1),
 ('dispatch.stuck.timeout.sec',     '60',           'INT',  'SENDING 卡死判定阈值(秒)', 1),
-('dedup.redis.ttl.sec',            '86400',        'INT',  'Redis 去重键 TTL(秒)', 1),
+('dedup.redis.ttl.sec',            '86400',        'INT',  '历史字段：已停用（平台不做去重）', 1),
 ('callback.retry.ladder',          '[30,120,600]', 'JSON', '回调重试阶梯(秒)', 1),
 ('signature.timestamp.window.sec', '300',          'INT',  '签名时间戳容差(秒)', 1),
 ('mock.global.enabled',            'false',        'BOOL', '全平台 MOCK 总开关（生产禁用，修改需二次确认）', 1),
